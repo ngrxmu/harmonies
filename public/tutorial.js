@@ -80,7 +80,7 @@
     return state;
   }
 
-  function computeStep(state) {
+  function computeStep(state, hasSavedMatch) {
     if (!state) return null;
     var p0 = state.players[0];
 
@@ -90,7 +90,10 @@
         index: 6,
         total: 6,
         title: '教程完成！你已掌握《自然和弦》全部核心规则',
-        desc: '随时可点击顶栏「教程」重温或查看规则速查。点击「退出教程」立即回到你的正式对局！',
+        desc:
+          hasSavedMatch === false
+            ? '随时可点击顶栏「教程」重温或查看规则速查。点击「退出教程」返回大厅开始新局！'
+            : '随时可点击顶栏「教程」重温或查看规则速查。点击「退出教程」立即回到你的正式对局！',
         spotlight: null,
         hintCells: [],
         done: true,

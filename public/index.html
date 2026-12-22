@@ -80,11 +80,11 @@
         <span class="online-status-dot hidden" id="online-status-dot" aria-hidden="true"></span>
         <span class="online-unread-badge hidden" id="online-unread-badge">0</span>
       </button>
-      <button type="button" class="tactile-btn btn-wood" id="btn-tutorial" title="分步实操教程与规则速查">
+      <button type="button" class="tactile-btn btn-wood" id="btn-tutorial" title="分步实操教程与规则速查（快捷键 H）">
         <span class="btn-ico" aria-hidden="true">📖</span>
         <span class="btn-txt">教程</span>
       </button>
-      <button type="button" class="tactile-btn btn-wood" id="btn-sound" title="开关木质音效">
+      <button type="button" class="tactile-btn btn-wood" id="btn-sound" aria-pressed="false" title="开关木质音效（快捷键 M）">
         <span class="btn-ico" id="sound-ico" aria-hidden="true">🔊</span>
         <span class="btn-txt" id="sound-txt">音效</span>
       </button>
@@ -174,7 +174,7 @@
             <span>我的手牌</span>
             <span class="count-chip" id="hand-count-chip">0 / 4</span>
           </div>
-          <span class="section-hint" id="hand-hint">点击放大或安置动物</span>
+          <span class="section-hint" id="hand-hint">点卡放大/安置</span>
         </div>
 
         <div class="hand-cards-grid" id="hand-cards-grid"></div>
@@ -208,10 +208,10 @@
             </div>
 
             <div class="action-btn-group">
-              <button type="button" class="tactile-btn btn-wood btn-sm" id="btn-undo" disabled title="撤销本回合上一步操作">
+              <button type="button" class="tactile-btn btn-wood btn-sm" id="btn-undo" disabled title="撤销本回合上一步操作（快捷键 Z）">
                 <span>↶ 撤销</span>
               </button>
-              <button type="button" class="tactile-btn btn-emerald btn-sm" id="btn-end-turn" disabled title="放完三枚圆片后结束本回合">
+              <button type="button" class="tactile-btn btn-emerald btn-sm" id="btn-end-turn" disabled title="放完三枚圆片后结束本回合（快捷键 Enter）">
                 <span>结束回合 ✓</span>
               </button>
             </div>
@@ -277,7 +277,10 @@
 
           <div class="detail-box">
             <div class="detail-box-label">栖息地构型（可 6 方向旋转，不可镜像）</div>
-            <div class="detail-pattern-list" id="card-modal-pattern"></div>
+            <div class="detail-pattern-wrap">
+              <div class="detail-pattern-diagram" id="card-modal-diagram" aria-hidden="true"></div>
+              <div class="detail-pattern-list" id="card-modal-pattern"></div>
+            </div>
           </div>
 
           <div class="detail-box">
@@ -341,7 +344,7 @@
         <div class="setup-options-grid cols-2" id="setup-side-group">
           <button type="button" class="setup-opt selected" data-side="A">
             <strong>A 面 · 河流</strong>
-            <span>水域按最长最短路径计分（0/2/5/8/11/15+4）</span>
+            <span>水域按最长连续河道长度计分（0/2/5/8/11/15，超6每格+4）</span>
           </button>
           <button type="button" class="setup-opt" data-side="B">
             <strong>B 面 · 岛屿</strong>
@@ -467,8 +470,8 @@
             <li><strong>山脉（顶层灰）：</strong>须与至少 1 座其他山相邻才计分；1/2/3 层得 <strong>1 / 3 / 7 分</strong>（孤山 0 分）。</li>
             <li><strong>田野（黄）：</strong>每片至少 2 格相连的田野得 <strong>5 分</strong>。</li>
             <li><strong>建筑（2 层红）：</strong>周围相邻至少 <strong>3 种不同顶层颜色</strong>得 <strong>5 分</strong>（单层红 0 分）。</li>
-            <li><strong>A 面河流：</strong>连通水域内任意两格最短路径的最大长度（含两端）：1–6 格得 <strong>0/2/5/8/11/15 分</strong>，超出每格 +4 分。</li>
-            <li><strong>B 面岛屿：</strong>每个相连的非水域区域（含空格）各得 <strong>5 分</strong>。</li>
+            <li><strong>A 面河流：</strong>在连通水域中寻找最长的单一河道（任意两格沿水域的最短步数最大值，含两端）：1–6 格得 <strong>0/2/5/8/11/15 分</strong>，超出每格 +4 分。</li>
+            <li><strong>B 面岛屿：</strong>每个相连的非水域陆地区域（含空格）各得 <strong>5 分</strong>（因此开局整块空板自带 5 分）。</li>
           </ul>
         </div>
 
@@ -479,7 +482,7 @@
             <li><strong>动物计分：</strong>每张动物牌按当前已解锁的<strong>最高格数值</strong>计分（非累加）。</li>
             <li><strong>自然之灵：</strong>开局二选一，安置绿色方块后按卡面专属规则加分。</li>
             <li><strong>终局与破平：</strong>回合结束时若空格 <strong>≤ 2</strong> 或布袋不足以补满圆片盘，则本轮为终局轮（所有人打完同等回合）。总分高者胜，同分比<strong>动物方块数</strong>（不含自然之灵）。</li>
-            <li><strong>单人挑战：</strong>3 组圆片与 3 张牌，回合末弃掉未拿的 6 枚圆片重抽；若未拿牌可免费换 1 张公共牌；终局按总分与地图/灵修正评定太阳数。</li>
+            <li><strong>单人挑战：</strong>3 组圆片与 3 张牌，回合末弃掉未拿的 6 枚圆片重抽；若未拿牌可免费换 1 张公共牌。<strong>太阳评级：</strong>得分每达 40/70/90/110/130/140/150/160 分各 +1☀；版面修正（A面 +1☀，B面 +0☀）；自然之灵修正（基础模式 +2☀，群组计分类灵 +1☀，其余灵 +0☀）。</li>
           </ul>
         </div>
       </div>
@@ -508,7 +511,10 @@
             </div>
           </div>
         </div>
-        <div class="online-conn-pill" id="online-conn-pill">◌ 连接中…</div>
+        <div class="online-hub-right">
+          <button type="button" class="tactile-btn btn-emerald online-btn-44 hidden" id="btn-online-return-local" title="返回当前单机对局（快捷键 Esc）">✕ 返回对局</button>
+          <div class="online-conn-pill" id="online-conn-pill">◌ 连接中…</div>
+        </div>
       </header>
 
       <div class="online-alert-banner hidden" id="online-alert-banner" role="alert">

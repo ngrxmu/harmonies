@@ -255,6 +255,14 @@ body.in-lobby-hub .online-match-bar {
   color: transparent;
 }
 
+.online-hub-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
 .online-conn-pill {
   display: inline-flex;
   align-items: center;
@@ -406,9 +414,26 @@ body.in-lobby-hub .online-match-bar {
 /* Create Room Segmented Pills */
 .online-create-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: 1.28fr 0.86fr 0.86fr;
+  gap: 10px;
   margin-bottom: 11px;
+}
+
+@media (max-width: 1040px) and (min-width: 861px) {
+  .online-create-grid {
+    grid-template-columns: 1fr;
+    gap: 7px;
+  }
+
+  .online-seg-group {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .online-seg-pills {
+    width: 210px;
+  }
 }
 
 .online-seg-group {
@@ -1109,7 +1134,15 @@ body.in-lobby-hub #new-game-modal { z-index: 110; }
   .online-hub-back span:last-child, .online-hub-hex, .online-hub-titles .modal-eyebrow { display: none; }
   .online-hub-back { width:44px; font-size:20px; }
   .online-hub-header .online-hub-titles h2 { font-size:14px; letter-spacing:0; }
-  .online-hub-header .online-conn-pill { font-size:11px; padding:5px; }
+  .online-hub-header .online-hub-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.online-conn-pill { font-size:11px; padding:5px; }
 }
 
 /* Printed wildlife cards framing the table */

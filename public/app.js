@@ -76,6 +76,7 @@
     turnUndoStack: [],
     log: [],
     selectedColor: null,
+    draggingColor: null,
     placingAnimalCardId: null,
     hoveredCardId: null,
     hoveredCell: null,
@@ -592,11 +593,11 @@
     }
   }
 
-  function pushLog(seat, text) {
+  function pushLog(seat, text, roundOverride) {
     app.log.unshift({
       seat: seat,
       actor: seatDisplayName(seat),
-      round: app.state ? app.state.round : 1,
+      round: typeof roundOverride === 'number' ? roundOverride : app.state ? app.state.round : 1,
       text: text,
     });
     if (app.log.length > 40) app.log.length = 40;
@@ -649,6 +650,8 @@
       return false;
     }
     var prevState = app.state;
+    var prevLog = app.log.slice();
+    var actionRound = prevState.round;
     var prevBreakdown = E.scoreBreakdown(prevState.players[0], prevState.board_side);
     var res;
     try {
@@ -664,7 +667,7 @@
       app.placingAnimalCardId = null;
       app.selectedColor = null;
     } else {
-      app.turnUndoStack.push(prevState);
+      app.turnUndoStack.push({ state: prevState, log: prevLog });
     }
 
     app.state = res.state;
@@ -675,11 +678,11 @@
     if (action.type === 'choose_spirit') {
       var sp = E.CARDS[action.card_id];
       SFX.playSpiritAwaken();
-      pushLog(0, '选择了自然之灵「' + sp.name + '」');
+      pushLog(0, '选择了自然之灵「' + sp.name + '」', actionRound);
       showToast('已选定自然之灵「' + sp.name + '」');
     } else if (action.type === 'take_tokens') {
       SFX.playGroupPickup();
-      pushLog(0, '拿取第 ' + (action.group + 1) + ' 组圆片');
+      pushLog(0, '拿取第 ' + (action.group + 1) + ' 组圆片', actionRound);
     } else if (action.type === 'place_token') {
       var newStack = app.state.players[0].board[action.cell];
       SFX.playWoodTap(newStack.length);
@@ -690,14 +693,14 @@
       } else if (delta < 0) {
         popupTxt = delta + ' 分';
       }
-      pushLog(0, '放置' + E.COLOR_META[action.color].name + '于格 ' + (action.cell + 1));
+      pushLog(0, '放置' + E.COLOR_META[action.color].name + '于格 ' + (action.cell + 1), actionRound);
       setTimeout(function () {
         spawnBoardFx(action.cell, popupTxt, action.color, false);
       }, 20);
     } else if (action.type === 'take_animal') {
       var cardDef = E.CARDS[action.card_id];
       SFX.playCardFlip();
-      pushLog(0, '拿取动物牌「' + cardDef.name + '」');
+      pushLog(0, '拿取动物牌「' + cardDef.name + '」', actionRound);
       var readyNow = E.animalTargets(app.state.players[0], action.card_id).length;
       if (readyNow > 0) {
         showToast('已拿取「' + cardDef.name + '」— 棋盘已有 ' + readyNow + ' 处栖息地可立即安置！');
@@ -722,7 +725,7 @@
       var animLabel = pCard.spirit
         ? '✧ ' + pCard.name + (delta > 0 ? ' +' + delta : ' 觉醒')
         : pCard.name + (delta > 0 ? ' +' + delta + '分' : '') + (completed ? ' ★完成!' : '');
-      pushLog(0, '在格 ' + (action.cell + 1) + ' 安置「' + pCard.name + '」' + (completed ? '（已完成归档）' : ''));
+      pushLog(0, '在格 ' + (action.cell + 1) + ' 安置「' + pCard.name + '」' + (completed ? '（已完成归档）' : ''), actionRound);
       setTimeout(function () {
         spawnBoardFx(action.cell, animLabel, pCard.theme, true);
       }, 20);
@@ -735,7 +738,8 @@
         0,
         action.discard_card
           ? '替换「' + E.CARDS[action.discard_card].name + '」并结束回合'
-          : '结束本回合（当前 ' + app.state.players[0].score + ' 分）'
+          : '结束本回合（当前 ' + app.state.players[0].score + ' 分）',
+        actionRound
       );
     }
 
@@ -766,7 +770,15 @@
     }
     if (app.turnUndoStack.length === 0) return;
     if (!app.state || app.state.active_seat !== 0 || app.state.status !== 'active') return;
-    app.state = app.turnUndoStack.pop();
+    var snap = app.turnUndoStack.pop();
+    if (snap && snap.state && snap.state.schema_version) {
+      app.state = snap.state;
+      if (Array.isArray(snap.log)) {
+        app.log = snap.log;
+      }
+    } else {
+      app.state = snap;
+    }
     app.placingAnimalCardId = null;
     app.lastAnimated = null;
     SFX.playUndo();
@@ -801,6 +813,7 @@
     }
 
     var seat = app.state.active_seat;
+    var actionRound = app.state.round;
     var action = AI.chooseAction(app.state, seat);
     if (!action) return;
 
@@ -818,7 +831,7 @@
     }
 
     if (action.type === 'choose_spirit' || action.type === 'take_animal' || action.type === 'place_animal' || action.type === 'end_turn') {
-      pushLog(seat, desc);
+      pushLog(seat, desc, actionRound);
     }
 
     saveMatchToStorage();
@@ -933,6 +946,7 @@
       showToast('已恢复你的正式对局');
     } else {
       returnToLobby();
+      showToast('已退出互动教程，返回大厅');
       return;
     }
     syncSelectedColor();
@@ -996,6 +1010,9 @@
     var muted = SFX.isMuted();
     dom.soundIco.textContent = muted ? '🔇' : '🔊';
     dom.soundTxt.textContent = muted ? '静音' : '音效';
+    if (dom.btnSound) {
+      dom.btnSound.setAttribute('aria-pressed', muted ? 'true' : 'false');
+    }
   }
 
   function renderTutorialBanner() {
@@ -1003,7 +1020,7 @@
       dom.tutorialBanner.classList.add('hidden');
       return;
     }
-    var step = TUT.computeStep(app.state);
+    var step = TUT.computeStep(app.state, Boolean(app.savedMatchBackup));
     if (!step) {
       dom.tutorialBanner.classList.add('hidden');
       return;
@@ -1060,7 +1077,8 @@
             .map(function (c) {
               return E.COLOR_META[c].name;
             })
-            .join(' + ');
+            .join(' + ') +
+          (selectable ? '（快捷键 ' + (g + 1) + '）' : '');
 
       if (isEmpty) {
         var lbl = document.createElement('span');
@@ -1213,18 +1231,25 @@
         var color = seenOrder[k];
         var pBtn = document.createElement('button');
         pBtn.type = 'button';
+        pBtn.draggable = true;
+        pBtn.setAttribute('data-color', color);
         var isActive = !app.placingAnimalCardId && app.selectedColor === color;
         pBtn.className =
           'pending-token-btn' +
           (isActive ? ' active' : '') +
           (tutStep && tutStep.spotlight === 'pending' && k === 0 ? ' tutorial-spotlight' : '');
+        pBtn.title =
+          E.COLOR_META[color].name +
+          '：点击或拖拽到金色高亮六角格放置（快捷键 ' +
+          (k + 1) +
+          '）';
         pBtn.appendChild(makeMiniDiscSvg(color));
         var txt = document.createElement('span');
         txt.textContent =
           E.COLOR_META[color].name + (counts[color] > 1 ? ' ×' + counts[color] : '');
         pBtn.appendChild(txt);
-        (function (chosenColor) {
-          pBtn.addEventListener('click', function () {
+        (function (chosenColor, btnEl) {
+          btnEl.addEventListener('click', function () {
             SFX.playClick();
             app.placingAnimalCardId = null;
             app.selectedColor = chosenColor;
@@ -1232,7 +1257,41 @@
             renderPlayerBoard();
             renderHandAndArchive();
           });
-        })(color);
+          btnEl.addEventListener('dragstart', function (ev) {
+            app.draggingColor = chosenColor;
+            app.placingAnimalCardId = null;
+            if (ev.dataTransfer) {
+              ev.dataTransfer.setData('text/plain', chosenColor);
+              ev.dataTransfer.effectAllowed = 'move';
+            }
+            if (app.selectedColor !== chosenColor) {
+              app.selectedColor = chosenColor;
+              var siblings = dom.pendingDock.querySelectorAll('.pending-token-btn');
+              for (var si = 0; si < siblings.length; si++) {
+                siblings[si].classList.toggle(
+                  'active',
+                  siblings[si].getAttribute('data-color') === chosenColor
+                );
+              }
+              var meta = E.COLOR_META[chosenColor];
+              if (dom.stackTipLine && meta) {
+                dom.stackTipLine.textContent = meta.name + '叠放规则：' + meta.stackTip;
+              }
+              renderPlayerBoard();
+            }
+            btnEl.classList.add('is-dragging');
+          });
+          btnEl.addEventListener('dragend', function () {
+            app.draggingColor = null;
+            btnEl.classList.remove('is-dragging');
+            var hoverCells = dom.playerBoardSvg
+              ? dom.playerBoardSvg.querySelectorAll('.hex-cell.drag-over')
+              : [];
+            for (var hi = 0; hi < hoverCells.length; hi++) {
+              hoverCells[hi].classList.remove('drag-over');
+            }
+          });
+        })(color, pBtn);
         dom.pendingDock.appendChild(pBtn);
       }
     } else if (st.status === 'active' && isHuman) {
@@ -1306,7 +1365,7 @@
       }
     } else {
       dom.stackTipLine.textContent =
-        '提示：点击任意卡面可放大查看栖息地并拿牌或安置动物；回合内随时可「撤销」。';
+        '提示：点击卡面查看/拿牌；支持拖拽放圆片及快捷键（1–5 选盘/圆片，Z 撤销，Enter 结束回合）。';
     }
   }
 
@@ -1338,7 +1397,7 @@
         })
       );
     } else {
-      // Subtle archipelago wave rings along board margins
+      // Subtle archipelago wave ribbons along board margins
       bgGroup.appendChild(
         svgEl('path', {
           d: 'M18,472 Q42,460 66,472 T114,472 M404,472 Q428,460 452,472 T500,472',
@@ -1350,14 +1409,13 @@
         })
       );
       bgGroup.appendChild(
-        svgEl('circle', {
-          cx: 486,
-          cy: 64,
-          r: 18,
+        svgEl('path', {
+          d: 'M24,78 Q46,68 68,78 T112,78 M408,78 Q430,68 452,78 T496,78',
           fill: 'none',
-          stroke: '#9b7b46',
-          'stroke-width': 1.2,
-          'stroke-dasharray': '3 3',
+          stroke: '#4f8c9b',
+          'stroke-width': 2.1,
+          'stroke-linecap': 'round',
+          opacity: 0.34,
         })
       );
     }
@@ -1390,7 +1448,7 @@
       var isSupport = !!supportSet[i];
       var isTutHint = !!tutorialHintSet[i];
 
-      var cellGroup = svgEl('g', {
+      var cellAttrs = {
         class:
           'hex-cell' +
           (interactive && (isTokenLegal || isAnimalLegal) ? ' interactive' : '') +
@@ -1399,7 +1457,32 @@
           (isSupport ? ' habitat-support' : '') +
           (isTutHint ? ' tutorial-focus' : ''),
         'data-cell': i,
-      });
+      };
+      if (interactive) {
+        var cStack = player.board[i];
+        var cCube = player.cubes[i];
+        var cDesc =
+          cStack.length === 0
+            ? '空格'
+            : cStack
+                .map(function (c) {
+                  return E.COLOR_META[c].name;
+                })
+                .join('、') +
+              '（' +
+              cStack.length +
+              '层）';
+        cellAttrs.role = 'button';
+        cellAttrs.tabindex = '0';
+        cellAttrs['aria-label'] =
+          '格 ' +
+          (i + 1) +
+          '：' +
+          cDesc +
+          (cCube ? '，已安置' + E.CARDS[cCube].name : '') +
+          (isAnimalLegal ? '，可安置动物' : isTokenLegal ? '，可放置圆片' : '');
+      }
+      var cellGroup = svgEl('g', cellAttrs);
 
       // Outer subtle cardboard ridge
       cellGroup.appendChild(
@@ -1458,17 +1541,55 @@
       }
 
       if (interactive) {
-        (function (cellIndex) {
-          cellGroup.addEventListener('click', function () {
+        (function (cellIndex, groupEl) {
+          groupEl.addEventListener('click', function () {
             onBoardHexClicked(cellIndex);
           });
-          cellGroup.addEventListener('mouseenter', function () {
+          groupEl.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Enter' || ev.key === ' ') {
+              ev.preventDefault();
+              onBoardHexClicked(cellIndex);
+            }
+          });
+          groupEl.addEventListener('focus', function () {
             onBoardHexHover(cellIndex);
           });
-          cellGroup.addEventListener('mouseleave', function () {
+          groupEl.addEventListener('blur', function () {
             onBoardHexLeave(cellIndex);
           });
-        })(i);
+          groupEl.addEventListener('mouseenter', function () {
+            onBoardHexHover(cellIndex);
+          });
+          groupEl.addEventListener('mouseleave', function () {
+            onBoardHexLeave(cellIndex);
+          });
+          groupEl.addEventListener('dragover', function (ev) {
+            var color = app.draggingColor || app.selectedColor;
+            if (!color || !app.state || app.state.active_seat !== 0) return;
+            if (app.state.pending_tokens.indexOf(color) === -1) return;
+            var p0Cur = app.state.players[0];
+            if (E.canStack(p0Cur.board[cellIndex], color, p0Cur.cubes[cellIndex])) {
+              ev.preventDefault();
+              if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+              groupEl.classList.add('drag-over');
+            }
+          });
+          groupEl.addEventListener('dragleave', function () {
+            groupEl.classList.remove('drag-over');
+          });
+          groupEl.addEventListener('drop', function (ev) {
+            ev.preventDefault();
+            groupEl.classList.remove('drag-over');
+            var transferred = ev.dataTransfer ? ev.dataTransfer.getData('text/plain') : '';
+            var dropColor = transferred || app.draggingColor || app.selectedColor;
+            app.draggingColor = null;
+            if (!dropColor || !app.state || app.state.active_seat !== 0) return;
+            if (app.state.pending_tokens.indexOf(dropColor) === -1) return;
+            app.placingAnimalCardId = null;
+            app.selectedColor = dropColor;
+            onBoardHexClicked(cellIndex);
+          });
+        })(i, cellGroup);
       }
 
       socketsLayer.appendChild(cellGroup);
@@ -1792,8 +1913,8 @@
         val: bd.water,
         tip:
           st.board_side === 'A'
-            ? 'A面河流：最长最短路径 0/2/5/8/11/15，超6每格+4'
-            : 'B面岛屿：每个非水域连通区域各得 5 分',
+            ? 'A面河流：最长连续河道长度（任意两格沿水域最短步数最大值）0/2/5/8/11/15，超6每格+4'
+            : 'B面岛屿：每个相连的非水域陆地区域（含空格）各得 5 分，因此开局整块空板自带 5 分',
       },
       { key: 'animals', ico: '🐾', label: '动物', val: bd.animals, tip: '每张动物牌取最高已解锁分值' },
     ];
@@ -1888,7 +2009,7 @@
           'card-cube-pip' +
           (isFilled ? ' filled' : '') +
           (def.spirit ? ' spirit-pip' : '');
-        pip.textContent = isFilled ? '✓' : '';
+        pip.textContent = def.spirit ? '✧' : isFilled ? '✓' : '';
         track.appendChild(pip);
       }
       btn.appendChild(track);
@@ -1998,8 +2119,8 @@
     dom.opponentsList.innerHTML = '';
 
     if (st.player_count === 1) {
-      dom.opponentsPanelTitle.textContent = '单人挑战 · 太阳等级';
-      dom.opponentsPanelHint.textContent = '达成更高分与太阳勋章';
+      dom.opponentsPanelTitle.textContent = '单人 · 太阳等级';
+      dom.opponentsPanelHint.textContent = '冲击高分';
 
       var detail = E.soloSunsDetail(st);
       var p0 = st.players[0];
@@ -2030,19 +2151,24 @@
         ' 太阳 <span style="font-size:13px;opacity:0.85">' +
         sunsStr +
         '</span></div>' +
-        '<div style="font-size:12px;color:#ead9b6">' +
+        '<div class="solo-next-line">' +
         nextTxt +
         '</div>' +
-        '<div style="font-size:11.5px;color:#c7d4cc">分档太阳 ' +
+        '<div class="solo-bonus-grid">' +
+        '<span class="solo-bonus-pill" title="每达到一个分数档位 +1 ☀">得分 <b>+' +
         detail.scoreSuns +
-        ' + 版面修正 ' +
+        '</b></span>' +
+        '<span class="solo-bonus-pill" title="A面河流 +1 ☀，B面岛屿 +0 ☀">版面 <b>+' +
         detail.mapBonus +
-        ' + 自然之灵修正 ' +
+        '</b></span>' +
+        '<span class="solo-bonus-pill" title="无自然之灵 +2 ☀，群组计分类灵 +1 ☀，其余灵 +0 ☀">自然之灵 <b>+' +
         detail.spiritBonus +
+        '</b></span>' +
         '</div>' +
         '<div class="solo-thresholds">' +
         chipsHtml +
-        '</div>';
+        '</div>' +
+        '<div class="solo-rule-note"><span>每过一档 +1☀ · A面 +1☀</span><span>基础模式 +2☀ · 群组灵 +1☀</span></div>';
       dom.opponentsList.appendChild(card);
 
       dom.mobileOppSummary.textContent =
@@ -2186,6 +2312,9 @@
   function closeModal(id) {
     var el = $(id);
     if (el) el.classList.add('hidden');
+    if (id === 'opponent-modal' && dom.opponentModalBody) {
+      dom.opponentModalBody.innerHTML = '';
+    }
     if (id === 'online-modal' && root.HarmoniesOnline && root.HarmoniesOnline.syncHubBodyClass) {
       root.HarmoniesOnline.syncHubBodyClass();
     }
@@ -2196,9 +2325,138 @@
     for (var i = 0; i < modals.length; i++) {
       modals[i].classList.add('hidden');
     }
+    if (dom.opponentModalBody) {
+      dom.opponentModalBody.innerHTML = '';
+    }
     if (root.HarmoniesOnline && root.HarmoniesOnline.syncHubBodyClass) {
       root.HarmoniesOnline.syncHubBodyClass();
     }
+  }
+
+  function buildHabitatMiniDiagramSvg(def) {
+    var pattern = def && Array.isArray(def.pattern) ? def.pattern : [];
+    if (pattern.length === 0) return null;
+    var r = 21;
+    var pts = pattern.map(function (step) {
+      return {
+        step: step,
+        x: r * 1.5 * step.q,
+        y: r * SQRT3 * (step.r + step.q * 0.5),
+      };
+    });
+    var minX = Infinity;
+    var maxX = -Infinity;
+    var minY = Infinity;
+    var maxY = -Infinity;
+    for (var i = 0; i < pts.length; i++) {
+      if (pts[i].x < minX) minX = pts[i].x;
+      if (pts[i].x > maxX) maxX = pts[i].x;
+      if (pts[i].y < minY) minY = pts[i].y;
+      if (pts[i].y > maxY) maxY = pts[i].y;
+    }
+    var padX = r + 8;
+    var padY = r + 14;
+    var vbX = minX - padX;
+    var vbY = minY - padY;
+    var vbW = Math.max(82, maxX - minX + padX * 2);
+    var vbH = Math.max(66, maxY - minY + padY * 2);
+
+    var svg = svgEl('svg', {
+      viewBox: vbX.toFixed(1) + ' ' + vbY.toFixed(1) + ' ' + vbW.toFixed(1) + ' ' + vbH.toFixed(1),
+      class: 'habitat-mini-svg',
+      role: 'img',
+      'aria-label': def.name + ' 栖息地平面拓扑示意',
+    });
+
+    // Draw hex sockets first
+    for (var j = 0; j < pts.length; j++) {
+      var p = pts[j];
+      var isTarget = !!p.step.animal;
+      svg.appendChild(
+        svgEl('polygon', {
+          points: hexPoints(p.x, p.y, r - 1),
+          fill: isTarget ? '#f6e7be' : '#eadbc0',
+          stroke: isTarget ? '#f7c95c' : '#9c8154',
+          'stroke-width': isTarget ? 2.2 : 1.3,
+        })
+      );
+    }
+
+    // Draw stacks top-to-bottom for clean overlap
+    var ordered = pts.slice().sort(function (a, b) {
+      return a.y - b.y || a.x - b.x;
+    });
+    for (var k = 0; k < ordered.length; k++) {
+      var item = ordered[k];
+      var stack = item.step.stack || [];
+      var isBldg = stack.length === 2 && stack[0] === 'base' && stack[1] === 'red';
+      var layers = isBldg ? ['gray', 'red'] : stack;
+      var baseY = item.y + 2;
+      for (var l = 0; l < layers.length; l++) {
+        var col = layers[l];
+        if (!DISC_STYLE[col]) continue;
+        svg.appendChild(
+          buildWoodenDiscGroup(col, item.x, baseY - l * 5.2, 12.2, 8.2, 3.8, l === layers.length - 1, false)
+        );
+      }
+      if (layers.length >= 2) {
+        var pillY = baseY - (layers.length - 1) * 5.2 - 10;
+        var pillG = svgEl('g', {
+          transform: 'translate(' + (item.x + 11).toFixed(1) + ',' + pillY.toFixed(1) + ')',
+        });
+        pillG.appendChild(
+          svgEl('rect', {
+            x: -8.5,
+            y: -6,
+            width: 17,
+            height: 11.5,
+            rx: 5.5,
+            fill: '#24180d',
+            stroke: '#f0d394',
+            'stroke-width': 0.9,
+          })
+        );
+        var pillTxt = svgEl('text', {
+          x: 0,
+          y: 2.6,
+          'text-anchor': 'middle',
+          fill: '#fff3cf',
+          'font-size': 7.5,
+          'font-weight': 800,
+        });
+        pillTxt.textContent = '×' + layers.length;
+        pillG.appendChild(pillTxt);
+        svg.appendChild(pillG);
+      }
+      if (item.step.animal) {
+        var starY = baseY - Math.max(0, layers.length - 1) * 5.2 - 9.5;
+        var badgeG = svgEl('g', {
+          transform: 'translate(' + item.x.toFixed(1) + ',' + starY.toFixed(1) + ')',
+        });
+        badgeG.appendChild(
+          svgEl('circle', {
+            cx: 0,
+            cy: 0,
+            r: 7.2,
+            fill: def.spirit ? '#57a64c' : '#e6a02c',
+            stroke: '#fff6d6',
+            'stroke-width': 1.3,
+          })
+        );
+        var starTxt = svgEl('text', {
+          x: 0,
+          y: 3.1,
+          'text-anchor': 'middle',
+          fill: '#1e1204',
+          'font-size': 9.2,
+          'font-weight': 900,
+        });
+        starTxt.textContent = def.spirit ? '✧' : '★';
+        badgeG.appendChild(starTxt);
+        svg.appendChild(badgeG);
+      }
+    }
+    return svg;
   }
 
   function describeStackZh(stack) {
@@ -2240,11 +2498,23 @@
       (def.enName ? def.enName + ' · ' : '') +
       (def.spirit ? '自然之灵卡牌（1 枚灵方块）' : '动物卡牌（共 ' + def.points.length + ' 枚动物方块）');
 
+    var pawSvg =
+      '<svg class="detail-tag-ico" viewBox="0 0 16 16" aria-hidden="true">' +
+      '<circle cx="4.2" cy="6.2" r="1.5" fill="currentColor"/>' +
+      '<circle cx="8" cy="4.4" r="1.6" fill="currentColor"/>' +
+      '<circle cx="11.8" cy="6.2" r="1.5" fill="currentColor"/>' +
+      '<path d="M4.6 11.4 C4.6 8.8 11.4 8.8 11.4 11.4 C11.4 13.1 9.8 13.6 8 13.2 C6.2 13.6 4.6 13.1 4.6 11.4 Z" fill="currentColor"/>' +
+      '</svg>';
+    var spiritSvg =
+      '<svg class="detail-tag-ico" viewBox="0 0 16 16" aria-hidden="true">' +
+      '<path d="M8 1.5 L9.8 6.2 L14.5 8 L9.8 9.8 L8 14.5 L6.2 9.8 L1.5 8 L6.2 6.2 Z" fill="currentColor"/>' +
+      '</svg>';
+
     dom.cardModalBadges.innerHTML =
       '<span class="detail-tag' +
       (def.spirit ? ' tag-spirit' : '') +
       '">' +
-      (def.spirit ? '✧ 自然之灵' : '🐾 动物牌') +
+      (def.spirit ? spiritSvg + '自然之灵' : pawSvg + '动物牌') +
       '</span>' +
       '<span class="detail-tag">' +
       (sourceZone === 'market'
@@ -2277,7 +2547,12 @@
       }
     }
 
-    // Habitat pattern chips
+    // Habitat pattern diagram & chips
+    if (dom.cardModalDiagram) {
+      dom.cardModalDiagram.innerHTML = '';
+      var miniDiag = buildHabitatMiniDiagramSvg(def);
+      if (miniDiag) dom.cardModalDiagram.appendChild(miniDiag);
+    }
     dom.cardModalPattern.innerHTML = '';
     for (var p = 0; p < def.pattern.length; p++) {
       var step = def.pattern[p];
@@ -2902,19 +3177,122 @@
     });
 
     document.addEventListener('keydown', function (ev) {
+      var activeEl = document.activeElement;
+      var tag = activeEl && activeEl.tagName ? activeEl.tagName.toUpperCase() : '';
+      var inTextInput =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(activeEl && activeEl.isContentEditable);
+
       if (ev.key === 'Escape') {
+        if (root.HarmoniesOnline && root.HarmoniesOnline.isChatDrawerOpen && root.HarmoniesOnline.isChatDrawerOpen()) {
+          SFX.playClick();
+          root.HarmoniesOnline.closeChatDrawer();
+          return;
+        }
+        var openModals = document.querySelectorAll('.modal-backdrop:not(.hidden)');
+        if (openModals.length > 0) {
+          // Close non-hub overlay modals first so Escape on e.g. new-game-modal over lobby only closes the top modal
+          var closedNonOnline = false;
+          for (var i = 0; i < openModals.length; i++) {
+            var mid = openModals[i].id;
+            if (mid === 'spirit-modal' || mid === 'online-modal') continue;
+            closeModal(mid);
+            closedNonOnline = true;
+          }
+          if (closedNonOnline) {
+            SFX.playClick();
+            return;
+          }
+          var onlineModal = $('online-modal');
+          if (onlineModal && !onlineModal.classList.contains('hidden')) {
+            if (root.HarmoniesOnline && root.HarmoniesOnline.isHubLocked()) {
+              if (root.HarmoniesOnline.canEscapeToLocalMatch && root.HarmoniesOnline.canEscapeToLocalMatch()) {
+                SFX.playClick();
+                resumeLocal();
+              }
+            } else {
+              SFX.playClick();
+              closeModal('online-modal');
+            }
+          }
+          return;
+        }
         if (app.placingAnimalCardId) {
+          SFX.playClick();
           app.placingAnimalCardId = null;
           renderTurnCommandBar();
           renderPlayerBoard();
           renderHandAndArchive();
           return;
         }
-        var openModals = document.querySelectorAll('.modal-backdrop:not(.hidden)');
-        for (var i = 0; i < openModals.length; i++) {
-          if (openModals[i].id === 'online-modal' && root.HarmoniesOnline && root.HarmoniesOnline.isHubLocked()) continue;
-          if (openModals[i].id !== 'spirit-modal') {
-            closeModal(openModals[i].id);
+        return;
+      }
+
+      if (inTextInput) return;
+
+      var hasOpenModal = document.querySelectorAll('.modal-backdrop:not(.hidden)').length > 0;
+      if (hasOpenModal) return;
+
+      var lower = (ev.key || '').toLowerCase();
+      if ((ev.ctrlKey || ev.metaKey) && lower === 'z' && !ev.shiftKey) {
+        if (dom.btnUndo && !dom.btnUndo.disabled) {
+          ev.preventDefault();
+          undoHumanTurnStep();
+        }
+        return;
+      }
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+
+      if (lower === 'm') {
+        ev.preventDefault();
+        if (dom.btnSound) dom.btnSound.click();
+        return;
+      }
+      if (lower === 'h' || ev.key === '?') {
+        ev.preventDefault();
+        if (dom.btnTutorial) dom.btnTutorial.click();
+        return;
+      }
+
+      var st = app.state;
+      if (!st || st.status !== 'active' || st.active_seat !== 0) return;
+      var p0 = st.players[0];
+      if (p0.spirit_choices.length > 0) return;
+
+      if (lower === 'z') {
+        if (dom.btnUndo && !dom.btnUndo.disabled) {
+          ev.preventDefault();
+          undoHumanTurnStep();
+        }
+        return;
+      }
+
+      if (ev.key === 'Enter') {
+        var interactiveFocus =
+          tag === 'BUTTON' ||
+          tag === 'A' ||
+          Boolean(activeEl && activeEl.getAttribute && activeEl.getAttribute('role') === 'button');
+        if (!interactiveFocus && dom.btnEndTurn && !dom.btnEndTurn.disabled) {
+          ev.preventDefault();
+          dom.btnEndTurn.click();
+        }
+        return;
+      }
+
+      if (/^[1-5]$/.test(ev.key)) {
+        var numIdx = Number(ev.key) - 1;
+        if (st.taken_group === null) {
+          if (numIdx < st.token_groups.length && st.token_groups[numIdx].length > 0) {
+            ev.preventDefault();
+            executeHumanAction({ type: 'take_tokens', group: numIdx });
+          }
+        } else if (st.pending_tokens.length > 0) {
+          var pendingBtns = dom.pendingDock ? dom.pendingDock.querySelectorAll('.pending-token-btn') : [];
+          if (numIdx < pendingBtns.length) {
+            ev.preventDefault();
+            pendingBtns[numIdx].click();
           }
         }
       }
@@ -2984,6 +3362,7 @@
     dom.cardModalBadges = $('card-modal-badges');
     dom.cardModalTitle = $('card-modal-title');
     dom.cardModalSub = $('card-modal-sub');
+    dom.cardModalDiagram = $('card-modal-diagram');
     dom.cardModalPattern = $('card-modal-pattern');
     dom.cardModalScoreLabel = $('card-modal-score-label');
     dom.cardModalPoints = $('card-modal-points');
@@ -3316,6 +3695,9 @@
       root.HarmoniesOnline.init({
         onRoomUpdate: handleOnlineRoomUpdate,
         getLocalSaveInfo: function () { var saved = localSave(); return saved && saved.state; },
+        hasActiveLocalMatch: function () {
+          return Boolean(!app.onlineMode && !app.inTutorial && app.state && app.state.status === 'active');
+        },
         onEnterLobbyFromLocal: returnToLobby,
         onResumeLocalSave: resumeLocal,
         onStartLocalNew: function () { dom.btnNewGame.click(); },

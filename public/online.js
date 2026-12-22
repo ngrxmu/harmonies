@@ -43,6 +43,8 @@
     lastRoomCode: null,
     errorText: '',
     copyFallbackUrl: '',
+    openedFromLocalMatch: false,
+    wasModalOpen: false,
   };
 
   function $(id) {
@@ -731,8 +733,21 @@
     }
   }
 
+  function resetLobbyFormTransientState() {
+    if (!state.replaced) {
+      state.errorText = '';
+    }
+    if (dom.joinCodeInput && !state.pendingUrlRoom) {
+      dom.joinCodeInput.value = '';
+    }
+  }
+
   function openOnlineModal() {
     if (callbacks.playClick) callbacks.playClick();
+    var hadActiveLocal = !state.room && Boolean(callbacks.hasActiveLocalMatch && callbacks.hasActiveLocalMatch());
+    if (!state.room) {
+      resetLobbyFormTransientState();
+    }
     if (!state.room && callbacks.onEnterLobbyFromLocal) {
       callbacks.onEnterLobbyFromLocal();
     }
@@ -746,6 +761,7 @@
       connect();
     }
     if (callbacks.openModal) callbacks.openModal('online-modal');
+    state.openedFromLocalMatch = hadActiveLocal;
     renderOnlineUI();
   }
 
@@ -850,6 +866,11 @@
     var room = state.room;
     var isHub = !room || room.phase === 'waiting';
     var modalOpen = Boolean(dom.modal && !dom.modal.classList.contains('hidden'));
+    if (state.wasModalOpen && !modalOpen && !room) {
+      resetLobbyFormTransientState();
+      state.openedFromLocalMatch = false;
+    }
+    state.wasModalOpen = modalOpen;
     if (dom.modal) {
       dom.modal.classList.toggle('is-fullscreen-hub', isHub);
     }
@@ -1012,12 +1033,18 @@
     }
 
     // Secondary Local Play Buttons (Resume Saved / New Local / Tutorial)
+    var saveInfo = callbacks.getLocalSaveInfo ? callbacks.getLocalSaveInfo() : null;
     if (dom.btnLobbyResumeLocal) {
-      var saveInfo = callbacks.getLocalSaveInfo ? callbacks.getLocalSaveInfo() : null;
       dom.btnLobbyResumeLocal.classList.toggle('hidden', !saveInfo);
       if (saveInfo) {
         dom.btnLobbyResumeLocal.textContent =
           '继续单机 · 第' + saveInfo.round + '轮';
+      }
+    }
+    if (dom.btnReturnLocalTop) {
+      dom.btnReturnLocalTop.classList.toggle('hidden', !saveInfo || !!state.room);
+      if (saveInfo) {
+        dom.btnReturnLocalTop.textContent = '✕ 返回对局 · 第' + saveInfo.round + '轮';
       }
     }
 
@@ -1208,6 +1235,10 @@
       }
     }
 
+    if (dom.btnReturnLocalTop) {
+      dom.btnReturnLocalTop.classList.add('hidden');
+    }
+
     // Room Action Controls
     if (dom.btnAddBot) {
       dom.btnAddBot.classList.toggle('hidden', !(isHost && isWaiting));
@@ -1281,6 +1312,7 @@
     dom.roomsCountChip = $('online-rooms-count');
     dom.roomsList = $('online-rooms-list');
     dom.btnLobbyResumeLocal = $('btn-lobby-resume-local');
+    dom.btnReturnLocalTop = $('btn-online-return-local');
     dom.btnLobbyNewLocal = $('btn-lobby-new-local');
     dom.btnLobbyTutorial = $('btn-lobby-tutorial');
 
@@ -1395,6 +1427,12 @@
 
     if (dom.btnLobbyResumeLocal) {
       dom.btnLobbyResumeLocal.addEventListener('click', function () {
+        if (callbacks.playClick) callbacks.playClick();
+        if (callbacks.onResumeLocalSave) callbacks.onResumeLocalSave();
+      });
+    }
+    if (dom.btnReturnLocalTop) {
+      dom.btnReturnLocalTop.addEventListener('click', function () {
         if (callbacks.playClick) callbacks.playClick();
         if (callbacks.onResumeLocalSave) callbacks.onResumeLocalSave();
       });
@@ -1601,6 +1639,18 @@
       var isHub = !state.room || state.room.phase === 'waiting';
       var modalOpen = Boolean(dom.modal && !dom.modal.classList.contains('hidden'));
       return isHub && modalOpen;
+    },
+    canEscapeToLocalMatch: function () {
+      var modalOpen = Boolean(dom.modal && !dom.modal.classList.contains('hidden'));
+      return (
+        modalOpen &&
+        !state.room &&
+        state.openedFromLocalMatch &&
+        Boolean(callbacks.getLocalSaveInfo && callbacks.getLocalSaveInfo())
+      );
+    },
+    isChatDrawerOpen: function () {
+      return Boolean(dom.chatDrawer && !dom.chatDrawer.classList.contains('hidden'));
     },
     syncHubBodyClass: syncHubBodyClass,
     getRoom: function () {

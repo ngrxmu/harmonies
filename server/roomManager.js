@@ -14,7 +14,7 @@ var DEFAULTS = {
   idleCheckIntervalMs: 30 * 1000,
   disconnectedClientTtlMs: 10 * 60 * 1000,
   aiStepDelayMs: 280,
-  maxNicknameLen: 16,
+  maxNicknameLen: 32,
   maxChatLen: 200,
   maxChatHistory: 50,
   maxLogHistory: 40,
@@ -478,13 +478,21 @@ function createRoomManager(userOptions) {
   }
 
   function handleHello(ws, msg) {
-    if (!isValidClientId(msg.clientId)) {
-      sendError(ws, 'clientId 无效');
-      return;
-    }
+    var proxyAuth = ws && ws.proxyAuth && isValidClientId(ws.proxyAuth.clientId) ? ws.proxyAuth : null;
+    var clientId;
+    var nickname;
 
-    var clientId = msg.clientId;
-    var nickname = sanitizeNickname(msg.nickname, opts.maxNicknameLen);
+    if (proxyAuth) {
+      clientId = proxyAuth.clientId;
+      nickname = sanitizeNickname(proxyAuth.nickname || msg.nickname, opts.maxNicknameLen);
+    } else {
+      if (!isValidClientId(msg.clientId)) {
+        sendError(ws, 'clientId 无效');
+        return;
+      }
+      clientId = msg.clientId;
+      nickname = sanitizeNickname(msg.nickname, opts.maxNicknameLen);
+    }
     var client = clients.get(clientId);
 
     if (client) {
@@ -520,7 +528,13 @@ function createRoomManager(userOptions) {
       room = null;
     }
 
-    sendJson(ws, { type: 'WELCOME', code: room ? room.code : null });
+    var welcomePayload = { type: 'WELCOME', code: room ? room.code : null };
+    if (proxyAuth) {
+      welcomePayload.nickname = nickname;
+      welcomePayload.authProvider = proxyAuth.provider || 'openplayyard';
+      welcomePayload.username = proxyAuth.username || '';
+    }
+    sendJson(ws, welcomePayload);
 
     if (room) {
       var seat = room.seats[seatIdx];

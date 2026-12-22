@@ -65,6 +65,7 @@ npm run dev
 | `HOST` | `127.0.0.1` | 服务端监听地址 |
 | `PORT` | `3027` | 服务端监听端口 |
 | `SERVE_STATIC` | 未开启 | 设为 `1`（或传入 `--static` 参数）时由 Node 同时托管 `public/` 静态资源 |
+| `TRUST_PROXY_AUTH` | 未开启 | 设为 `1`（或传入 `--trust-proxy-auth` 参数）时信任反向代理注入的 `X-OPY-*` 平台账号头 |
 
 ## 运行测试
 

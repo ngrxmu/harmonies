@@ -1167,6 +1167,99 @@ test('13. index.js standalone serveStatic serves /harmonies/ assets, health, and
   }
 });
 
+test('14. index.js trustProxyAuth binds X-OPY-* headers to deterministic clientId, UTF-8 nickname, and /api/me', async function () {
+  var wsLoad = ensureWsModuleForIndexTest();
+  var WebSocketClient = wsLoad.module.WebSocket || wsLoad.module;
+  var { createServer } = require('../server/index.js');
+
+  var srv = createServer({
+    heartbeatIntervalMs: 0,
+    trustProxyAuth: true,
+    roomManagerOptions: { idleCheckIntervalMs: 0 },
+  });
+
+  try {
+    var addr = await srv.start(0, '127.0.0.1');
+    var baseUrl = 'http://127.0.0.1:' + addr.port;
+    var wsUrl = 'ws://127.0.0.1:' + addr.port + '/harmonies/ws';
+
+    var longNick = '南宫小瑞_OpenPlayYard_二十字昵称测试';
+    var authHeaders = {
+      'X-OPY-User-Id': '42',
+      'X-OPY-Username': 'ngr',
+      'X-OPY-Nickname': encodeURIComponent(longNick),
+      'X-OPY-Role': 'admin',
+    };
+
+    // 1. /harmonies/api/me returns decoded platform identity
+    var meRes = await fetch(baseUrl + '/harmonies/api/me', { headers: authHeaders });
+    assert.strictEqual(meRes.status, 200);
+    var meJson = await meRes.json();
+    assert.deepStrictEqual(meJson, {
+      ok: true,
+      authenticated: true,
+      provider: 'openplayyard',
+      user: {
+        id: '42',
+        username: 'ngr',
+        nickname: longNick,
+        role: 'admin',
+      },
+    });
+
+    // 2. WS connection ignores client-supplied random clientId and binds to X-OPY-User-Id
+    var c1 = new WebSocketClient(wsUrl, { headers: authHeaders });
+    var inbox1 = [];
+    await new Promise(function (resolve, reject) {
+      c1.on('open', resolve);
+      c1.on('error', reject);
+    });
+    c1.on('message', function (raw) {
+      inbox1.push(JSON.parse(raw.toString('utf8')));
+    });
+
+    c1.send(JSON.stringify({ type: 'HELLO', clientId: hexId(), nickname: '伪造昵称' }));
+    await sleep(30);
+    assert.deepStrictEqual(inbox1[0], {
+      type: 'WELCOME',
+      code: null,
+      nickname: longNick,
+      authProvider: 'openplayyard',
+      username: 'ngr',
+    });
+
+    c1.send(JSON.stringify({ type: 'CREATE', side: 'A', spirits: false, private: false }));
+    await sleep(30);
+    assert.strictEqual(inbox1[1].type, 'ROOM');
+    assert.strictEqual(inbox1[1].seats[0].name, longNick);
+    var roomCode = inbox1[1].code;
+
+    // 3. Second device with same X-OPY-User-Id (different random clientId) reconnects into the same room
+    var c2 = new WebSocketClient(wsUrl, { headers: authHeaders });
+    var inbox2 = [];
+    await new Promise(function (resolve, reject) {
+      c2.on('open', resolve);
+      c2.on('error', reject);
+    });
+    c2.on('message', function (raw) {
+      inbox2.push(JSON.parse(raw.toString('utf8')));
+    });
+
+    c2.send(JSON.stringify({ type: 'HELLO', clientId: hexId(), nickname: '另一个伪造昵称' }));
+    await sleep(40);
+    assert.strictEqual(inbox2[0].type, 'WELCOME');
+    assert.strictEqual(inbox2[0].code, roomCode);
+    assert.strictEqual(inbox2[0].nickname, longNick);
+    assert.strictEqual(inbox2[1].type, 'ROOM');
+    assert.strictEqual(inbox2[1].code, roomCode);
+    assert.strictEqual(inbox1[inbox1.length - 1].type, 'REPLACED');
+
+    c2.close();
+  } finally {
+    await srv.close();
+  }
+});
+
 async function runAll() {
   console.log('=== Harmonies Multiplayer Server Tests ===');
   var passed = 0;

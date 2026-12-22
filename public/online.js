@@ -19,6 +19,7 @@
   var state = {
     clientId: '',
     nickname: '',
+    platformAuth: null, // { provider, username, nickname } when authenticated via OpenPlayYard
     ws: null,
     connState: 'disconnected', // 'offline_file' | 'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'replaced'
     replaced: false,
@@ -99,14 +100,14 @@
   function loadNickname() {
     try {
       var saved = root.localStorage && root.localStorage.getItem(NICKNAME_KEY);
-      return sanitizeText(saved || '', 16);
+      return sanitizeText(saved || '', 32);
     } catch (_e) {
       return '';
     }
   }
 
   function saveNickname(nick) {
-    var clean = sanitizeText(nick, 16);
+    var clean = sanitizeText(nick, 32);
     state.nickname = clean;
     try {
       if (root.localStorage) {
@@ -326,6 +327,16 @@
         state.attempt = 0;
         state.connState = 'connected';
         state.errorText = '';
+        if (msg.authProvider && msg.nickname) {
+          state.platformAuth = {
+            provider: msg.authProvider,
+            username: msg.username || '',
+            nickname: sanitizeText(msg.nickname, 32),
+          };
+          if (state.platformAuth.nickname) {
+            state.nickname = state.platformAuth.nickname;
+          }
+        }
         if (msg.code) {
           state.urlJoinHandled = true;
         } else {
@@ -495,6 +506,11 @@
      User-Initiated Actions
      ========================================================================= */
   function ensureNicknameInputSaved() {
+    if (state.platformAuth && state.platformAuth.nickname) {
+      state.nickname = state.platformAuth.nickname;
+      if (dom.nicknameInput) dom.nicknameInput.value = state.nickname;
+      return state.nickname;
+    }
     if (!dom.nicknameInput) return state.nickname;
     var clean = saveNickname(dom.nicknameInput.value);
     dom.nicknameInput.value = clean;
@@ -514,7 +530,7 @@
     }
     var nick = ensureNicknameInputSaved();
     if (!nick) {
-      state.errorText = '请先输入你的桌游昵称（1–16 字）';
+      state.errorText = '请先输入你的桌游昵称（1–32 字）';
       renderOnlineUI();
       if (dom.nicknameInput) dom.nicknameInput.focus();
       if (callbacks.playError) callbacks.playError();
@@ -950,8 +966,20 @@
   }
 
   function renderLobbyView() {
-    if (dom.nicknameInput && document.activeElement !== dom.nicknameInput) {
-      dom.nicknameInput.value = state.nickname;
+    var synced = Boolean(state.platformAuth && state.platformAuth.nickname);
+    if (dom.nicknameInput) {
+      dom.nicknameInput.readOnly = synced;
+      if (synced || document.activeElement !== dom.nicknameInput) {
+        dom.nicknameInput.value = state.nickname;
+      }
+    }
+    if (dom.btnSaveNickname) {
+      dom.btnSaveNickname.classList.toggle('hidden', synced);
+    }
+    if (dom.nicknameSub) {
+      dom.nicknameSub.textContent = synced
+        ? '已同步 OpenPlayYard 账号' + (state.platformAuth.username ? ' · @' + state.platformAuth.username : '')
+        : '本地记忆 · 房间展示';
     }
 
     // Create options pills
@@ -1241,6 +1269,7 @@
 
     dom.lobbyView = $('online-lobby-view');
     dom.nicknameInput = $('online-nickname-input');
+    dom.nicknameSub = $('online-nick-sub');
     dom.btnSaveNickname = $('btn-online-save-nick');
     dom.joinCodeInput = $('online-join-code-input');
     dom.btnJoinRoom = $('btn-online-join');
@@ -1472,6 +1501,25 @@
       });
     }
 
+    // Embedded iframe mode: clicking "返回平台" closes the parent arcade modal instead of nesting the hub
+    var isEmbedded = false;
+    try {
+      isEmbedded = root.self !== root.top;
+    } catch (_e) {
+      isEmbedded = true;
+    }
+    if (isEmbedded) {
+      var backLinks = document.querySelectorAll('a.btn-back, #online-hub-back-link');
+      for (var bi = 0; bi < backLinks.length; bi++) {
+        backLinks[bi].addEventListener('click', function (ev) {
+          ev.preventDefault();
+          try {
+            root.parent.postMessage({ type: 'opy:close-arcade' }, root.location.origin);
+          } catch (_postErr) {}
+        });
+      }
+    }
+
     // Foreground visibility probe & network restore
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState !== 'visible') return;
@@ -1497,6 +1545,31 @@
     });
   }
 
+  function hydratePlatformProfile() {
+    if (!root.location || root.location.protocol === 'file:' || typeof root.fetch !== 'function') {
+      return;
+    }
+    root
+      .fetch('/harmonies/api/me', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (res) {
+        if (!res || !res.ok) return null;
+        return res.json();
+      })
+      .then(function (data) {
+        if (!data || !data.authenticated || !data.user || !data.user.nickname) return;
+        var nick = sanitizeText(data.user.nickname, 32);
+        if (!nick) return;
+        state.platformAuth = {
+          provider: data.provider || 'openplayyard',
+          username: data.user.username || '',
+          nickname: nick,
+        };
+        state.nickname = nick;
+        renderOnlineUI();
+      })
+      .catch(function () {});
+  }
+
   function init(cbs) {
     callbacks = cbs || {};
     state.clientId = getOrCreateClientId();
@@ -1511,6 +1584,7 @@
     }
 
     renderOnlineUI();
+    hydratePlatformProfile();
     connect();
   }
 

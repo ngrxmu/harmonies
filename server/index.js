@@ -1,5 +1,6 @@
 'use strict';
 
+var crypto = require('crypto');
 var fs = require('fs');
 var http = require('http');
 var path = require('path');
@@ -113,6 +114,44 @@ function serveStaticFile(req, res, pathname, staticDir) {
   });
 }
 
+function safeDecodeHeader(val) {
+  if (typeof val !== 'string' || !val) return '';
+  try {
+    return decodeURIComponent(val);
+  } catch (_err) {
+    return val;
+  }
+}
+
+function extractProxyAuth(req) {
+  if (!req || !req.headers) return null;
+  var rawUserId = req.headers['x-opy-user-id'];
+  var userId = typeof rawUserId === 'string' ? rawUserId.trim() : '';
+  if (!userId || userId.length > 64) return null;
+
+  var rawUsername = req.headers['x-opy-username'];
+  var username = typeof rawUsername === 'string' ? rawUsername.trim().slice(0, 64) : '';
+  var rawNickname = req.headers['x-opy-nickname'];
+  var nickname = safeDecodeHeader(typeof rawNickname === 'string' ? rawNickname.trim() : '');
+  var rawRole = req.headers['x-opy-role'];
+  var role = typeof rawRole === 'string' ? rawRole.trim().slice(0, 32) : 'player';
+
+  var clientId = crypto
+    .createHash('sha256')
+    .update('opy:' + userId)
+    .digest('hex')
+    .slice(0, 32);
+
+  return {
+    provider: 'openplayyard',
+    userId: userId,
+    username: username,
+    nickname: nickname || username || '旅人',
+    role: role || 'player',
+    clientId: clientId,
+  };
+}
+
 function createServer(options) {
   var opts = options || {};
   var heartbeatMs =
@@ -121,6 +160,7 @@ function createServer(options) {
       : HEARTBEAT_INTERVAL_MS;
   var serveStatic = Boolean(opts.serveStatic);
   var staticDir = opts.staticDir || DEFAULT_STATIC_DIR;
+  var trustProxyAuth = Boolean(opts.trustProxyAuth);
 
   var roomManager = createRoomManager(opts.roomManagerOptions);
   var wss = new WebSocketServer({
@@ -148,6 +188,34 @@ function createServer(options) {
       return;
     }
 
+    if (
+      req.method === 'GET' &&
+      (pathname === '/api/me' || pathname === '/harmonies/api/me')
+    ) {
+      var auth = trustProxyAuth ? extractProxyAuth(req) : null;
+      var meBody = JSON.stringify(
+        auth
+          ? {
+              ok: true,
+              authenticated: true,
+              provider: auth.provider,
+              user: {
+                id: auth.userId,
+                username: auth.username,
+                nickname: auth.nickname,
+                role: auth.role,
+              },
+            }
+          : { ok: true, authenticated: false, user: null }
+      );
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(meBody);
+      return;
+    }
+
     if (serveStatic) {
       serveStaticFile(req, res, pathname, staticDir);
       return;
@@ -164,7 +232,11 @@ function createServer(options) {
       return;
     }
 
+    var proxyAuth = trustProxyAuth ? extractProxyAuth(req) : null;
     wss.handleUpgrade(req, socket, head, function (ws) {
+      if (proxyAuth) {
+        ws.proxyAuth = proxyAuth;
+      }
       wss.emit('connection', ws, req);
     });
   });
@@ -268,14 +340,22 @@ if (require.main === module) {
     process.env.SERVE_STATIC === '1' ||
     process.env.SERVE_STATIC === 'true' ||
     process.argv.indexOf('--static') !== -1;
+  var trustProxyAuth =
+    process.env.TRUST_PROXY_AUTH === '1' ||
+    process.env.TRUST_PROXY_AUTH === 'true' ||
+    process.argv.indexOf('--trust-proxy-auth') !== -1;
 
-  var srv = createServer({ serveStatic: serveStatic });
+  var srv = createServer({
+    serveStatic: serveStatic,
+    trustProxyAuth: trustProxyAuth,
+  });
   srv.start().then(function (addr) {
     var base = 'http://' + addr.address + ':' + addr.port;
     console.log(
       '[harmonies-server] listening on ' +
         base +
-        (serveStatic ? ' (game UI at ' + base + '/harmonies/)' : ' (WS + health API)')
+        (serveStatic ? ' (game UI at ' + base + '/harmonies/)' : ' (WS + health API)') +
+        (trustProxyAuth ? ' [proxy-auth enabled]' : '')
     );
   });
 

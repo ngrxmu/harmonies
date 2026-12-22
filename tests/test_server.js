@@ -1,0 +1,1189 @@
+#!/usr/bin/env node
+'use strict';
+
+var assert = require('assert');
+var crypto = require('crypto');
+var EventEmitter = require('events');
+var http = require('http');
+
+var E = require('../public/engine.js');
+var { createRoomManager } = require('../server/roomManager.js');
+
+/* =========================================================================
+   Test Harness & Helpers
+   ========================================================================= */
+function sleep(ms) {
+  return new Promise(function (resolve) {
+    setTimeout(resolve, ms);
+  });
+}
+
+function createFakeWs() {
+  var sent = [];
+  var ws = {
+    readyState: 1,
+    closed: false,
+    closeCode: null,
+    closeReason: null,
+    sent: sent,
+    send: function (str) {
+      sent.push(JSON.parse(str));
+    },
+    close: function (code, reason) {
+      ws.closed = true;
+      ws.readyState = 3;
+      ws.closeCode = code;
+      ws.closeReason = reason;
+    },
+    drain: function () {
+      var copy = sent.slice();
+      sent.length = 0;
+      return copy;
+    },
+    last: function () {
+      return sent[sent.length - 1];
+    },
+  };
+  return ws;
+}
+
+function sendMsg(rm, ws, obj) {
+  rm.handleMessage(ws, JSON.stringify(obj));
+}
+
+function hexId(byteLen) {
+  return crypto.randomBytes(byteLen || 16).toString('hex');
+}
+
+/* =========================================================================
+   Minimal RFC 6455 WebSocket Test Shim (used ONLY if 'ws' is not installed)
+   ========================================================================= */
+function ensureWsModuleForIndexTest() {
+  try {
+    return { module: require('ws'), shimmed: false };
+  } catch (_err) {
+    // User installs 'ws' separately; provide a minimal RFC6455 test shim so
+    // index.js HTTP + TCP upgrade + ping/pong heartbeat can still be verified.
+  }
+
+  var WS_MAGIC = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+
+  function encodeFrame(opcode, payloadBuf, mask) {
+    var len = payloadBuf.length;
+    var headerLen = 2 + (len >= 126 ? (len <= 65535 ? 2 : 8) : 0) + (mask ? 4 : 0);
+    var buf = Buffer.alloc(headerLen + len);
+    buf[0] = 0x80 | (opcode & 0x0f);
+    var offset = 2;
+    if (len < 126) {
+      buf[1] = (mask ? 0x80 : 0) | len;
+    } else if (len <= 65535) {
+      buf[1] = (mask ? 0x80 : 0) | 126;
+      buf.writeUInt16BE(len, 2);
+      offset = 4;
+    } else {
+      buf[1] = (mask ? 0x80 : 0) | 127;
+      buf.writeBigUInt64BE(BigInt(len), 2);
+      offset = 10;
+    }
+    if (mask) {
+      var maskKey = crypto.randomBytes(4);
+      maskKey.copy(buf, offset);
+      offset += 4;
+      for (var i = 0; i < len; i++) {
+        buf[offset + i] = payloadBuf[i] ^ maskKey[i % 4];
+      }
+    } else {
+      payloadBuf.copy(buf, offset);
+    }
+    return buf;
+  }
+
+  function decodeFrames(state) {
+    var frames = [];
+    while (state.buf.length >= 2) {
+      var b0 = state.buf[0];
+      var b1 = state.buf[1];
+      var opcode = b0 & 0x0f;
+      var masked = (b1 & 0x80) !== 0;
+      var len = b1 & 0x7f;
+      var pos = 2;
+      if (len === 126) {
+        if (state.buf.length < 4) break;
+        len = state.buf.readUInt16BE(2);
+        pos = 4;
+      } else if (len === 127) {
+        if (state.buf.length < 10) break;
+        len = Number(state.buf.readBigUInt64BE(2));
+        pos = 10;
+      }
+      var maskKey = null;
+      if (masked) {
+        if (state.buf.length < pos + 4) break;
+        maskKey = state.buf.subarray(pos, pos + 4);
+        pos += 4;
+      }
+      if (state.buf.length < pos + len) break;
+      var payload = Buffer.from(state.buf.subarray(pos, pos + len));
+      if (masked && maskKey) {
+        for (var i = 0; i < payload.length; i++) {
+          payload[i] ^= maskKey[i % 4];
+        }
+      }
+      state.buf = state.buf.subarray(pos + len);
+      frames.push({ opcode: opcode, payload: payload });
+    }
+    return frames;
+  }
+
+  function MiniWsSocket(socket, isClient) {
+    EventEmitter.call(this);
+    var self = this;
+    this.socket = socket;
+    this.isClient = isClient;
+    this.readyState = 1;
+    this.autoPong = true;
+    var rxState = { buf: Buffer.alloc(0) };
+
+    socket.on('data', function (chunk) {
+      rxState.buf = Buffer.concat([rxState.buf, chunk]);
+      var frames = decodeFrames(rxState);
+      for (var i = 0; i < frames.length; i++) {
+        var f = frames[i];
+        if (f.opcode === 0x1) {
+          self.emit('message', f.payload);
+        } else if (f.opcode === 0x8) {
+          if (self.readyState === 1) {
+            self.readyState = 3;
+            try {
+              socket.write(encodeFrame(0x8, Buffer.alloc(0), self.isClient));
+            } catch (_e) {}
+            socket.end();
+          }
+        } else if (f.opcode === 0x9) {
+          self.emit('ping', f.payload);
+          if (self.autoPong && self.readyState === 1) {
+            try {
+              socket.write(encodeFrame(0xa, f.payload, self.isClient));
+            } catch (_e) {}
+          }
+        } else if (f.opcode === 0xa) {
+          self.emit('pong', f.payload);
+        }
+      }
+    });
+
+    socket.on('close', function () {
+      self.readyState = 3;
+      self.emit('close');
+    });
+
+    socket.on('error', function (err) {
+      self.emit('error', err);
+    });
+  }
+  MiniWsSocket.prototype = Object.create(EventEmitter.prototype);
+  MiniWsSocket.prototype.send = function (data) {
+    if (this.readyState !== 1) return;
+    var buf = Buffer.isBuffer(data) ? data : Buffer.from(String(data), 'utf8');
+    this.socket.write(encodeFrame(0x1, buf, this.isClient));
+  };
+  MiniWsSocket.prototype.ping = function () {
+    if (this.readyState !== 1) return;
+    this.socket.write(encodeFrame(0x9, Buffer.alloc(0), this.isClient));
+  };
+  MiniWsSocket.prototype.close = function () {
+    if (this.readyState !== 1) return;
+    this.readyState = 2;
+    try {
+      this.socket.write(encodeFrame(0x8, Buffer.alloc(0), this.isClient));
+      this.socket.end();
+    } catch (_e) {}
+  };
+  MiniWsSocket.prototype.terminate = function () {
+    this.readyState = 3;
+    this.socket.destroy();
+  };
+
+  function MiniWebSocketServer(opts) {
+    EventEmitter.call(this);
+    this.opts = opts || {};
+    this.clients = new Set();
+  }
+  MiniWebSocketServer.prototype = Object.create(EventEmitter.prototype);
+  MiniWebSocketServer.prototype.handleUpgrade = function (req, socket, _head, cb) {
+    var key = req.headers['sec-websocket-key'];
+    var accept = crypto
+      .createHash('sha1')
+      .update(String(key) + WS_MAGIC)
+      .digest('base64');
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\n' +
+        'Upgrade: websocket\r\n' +
+        'Connection: Upgrade\r\n' +
+        'Sec-WebSocket-Accept: ' +
+        accept +
+        '\r\n\r\n'
+    );
+    var ws = new MiniWsSocket(socket, false);
+    this.clients.add(ws);
+    var self = this;
+    ws.on('close', function () {
+      self.clients.delete(ws);
+    });
+    cb(ws);
+  };
+  MiniWebSocketServer.prototype.close = function (cb) {
+    this.clients.forEach(function (ws) {
+      ws.terminate();
+    });
+    this.clients.clear();
+    if (cb) cb();
+  };
+
+  function MiniClientWebSocket(url) {
+    EventEmitter.call(this);
+    var self = this;
+    var parsed = new URL(url);
+    var key = crypto.randomBytes(16).toString('base64');
+    var req = http.request({
+      hostname: parsed.hostname,
+      port: parsed.port,
+      path: parsed.pathname + parsed.search,
+      headers: {
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+        'Sec-WebSocket-Version': '13',
+        'Sec-WebSocket-Key': key,
+      },
+    });
+    this._inner = null;
+    this.readyState = 0;
+
+    req.on('upgrade', function (_res, socket) {
+      var inner = new MiniWsSocket(socket, true);
+      self._inner = inner;
+      self.readyState = 1;
+      inner.on('message', function (data) {
+        self.emit('message', data);
+      });
+      inner.on('ping', function (data) {
+        self.emit('ping', data);
+      });
+      inner.on('close', function () {
+        self.readyState = 3;
+        self.emit('close');
+      });
+      inner.on('error', function (err) {
+        self.emit('error', err);
+      });
+      self.emit('open');
+    });
+
+    req.on('response', function (res) {
+      self.emit('unexpected-response', req, res);
+    });
+    req.on('error', function (err) {
+      self.emit('error', err);
+    });
+    req.end();
+  }
+  MiniClientWebSocket.prototype = Object.create(EventEmitter.prototype);
+  MiniClientWebSocket.prototype.send = function (data) {
+    if (this._inner) this._inner.send(data);
+  };
+  MiniClientWebSocket.prototype.close = function () {
+    if (this._inner) this._inner.close();
+  };
+  MiniClientWebSocket.prototype.terminate = function () {
+    if (this._inner) this._inner.terminate();
+  };
+  MiniClientWebSocket.prototype.setAutoPong = function (enabled) {
+    if (this._inner) this._inner.autoPong = enabled;
+  };
+
+  var shim = MiniClientWebSocket;
+  shim.WebSocket = MiniClientWebSocket;
+  shim.WebSocketServer = MiniWebSocketServer;
+
+  // Register shim in require.cache under a synthetic 'ws' path only when ws isn't installed
+  var Module = require('module');
+  var origLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === 'ws') return shim;
+    return origLoad.apply(this, arguments);
+  };
+
+  return { module: shim, shimmed: true };
+}
+
+/* =========================================================================
+   Tests
+   ========================================================================= */
+var tests = [];
+function test(name, fn) {
+  tests.push({ name: name, fn: fn });
+}
+
+test('1. HELLO, nickname/chat sanitization, clientId privacy, and PING/PONG', function () {
+  var rm = createRoomManager();
+  try {
+    var ws1 = createFakeWs();
+    var ws2 = createFakeWs();
+    var id1 = hexId(16);
+    var id2 = hexId(16);
+    assert.strictEqual(id1.length, 32);
+
+    // Pre-HELLO action fails, PING works
+    sendMsg(rm, ws1, { type: 'PING' });
+    assert.deepStrictEqual(ws1.last(), { type: 'PONG' });
+    sendMsg(rm, ws1, { type: 'LIST' });
+    assert.strictEqual(ws1.last().type, 'ERROR');
+
+    // Invalid JSON / invalid clientId
+    rm.handleMessage(ws1, '{bad json');
+    assert.strictEqual(ws1.last().type, 'ERROR');
+    sendMsg(rm, ws1, { type: 'HELLO', clientId: 'bad id with spaces!', nickname: 'x' });
+    assert.strictEqual(ws1.last().type, 'ERROR');
+
+    // Valid HELLO with oversized nickname + control chars
+    ws1.drain();
+    sendMsg(rm, ws1, {
+      type: 'HELLO',
+      clientId: id1,
+      nickname: '  \u0007测试超长昵称一二三四五六七八九十  ',
+    });
+    assert.deepStrictEqual(ws1.drain(), [{ type: 'WELCOME', code: null }]);
+
+    sendMsg(rm, ws2, { type: 'HELLO', clientId: id2, nickname: '   \n\t  ' });
+    assert.deepStrictEqual(ws2.drain(), [{ type: 'WELCOME', code: null }]);
+
+    // Create room and verify sanitized nickname & non-exposure of clientId
+    sendMsg(rm, ws1, { type: 'CREATE', side: 'B', spirits: true, private: false });
+    var roomMsg1 = ws1.last();
+    assert.strictEqual(roomMsg1.type, 'ROOM');
+    assert.ok(/^[A-Z]{4}$/.test(roomMsg1.code));
+    assert.strictEqual(roomMsg1.side, 'B');
+    assert.strictEqual(roomMsg1.spirits, true);
+    assert.strictEqual(roomMsg1.private, false);
+    assert.strictEqual(roomMsg1.host, 0);
+    assert.strictEqual(roomMsg1.me, 0);
+    assert.strictEqual(roomMsg1.seats[0].name.length, 16);
+    assert.ok(!roomMsg1.seats[0].name.includes('\u0007'));
+    assert.ok(!JSON.stringify(roomMsg1).includes(id1));
+
+    // Lobby received live ROOMS update without clientId
+    var lobbyMsgs = ws2.drain();
+    assert.strictEqual(lobbyMsgs.length, 1);
+    assert.strictEqual(lobbyMsgs[0].type, 'ROOMS');
+    assert.strictEqual(lobbyMsgs[0].rooms.length, 1);
+    assert.deepStrictEqual(lobbyMsgs[0].rooms[0], {
+      code: roomMsg1.code,
+      hostName: roomMsg1.seats[0].name,
+      count: 1,
+      side: 'B',
+      spirits: true,
+    });
+    assert.ok(!JSON.stringify(lobbyMsgs[0]).includes(id1));
+
+    // Chat length truncation and empty rejection
+    sendMsg(rm, ws1, { type: 'CHAT', text: '   \u0001  ' });
+    assert.strictEqual(ws1.last().type, 'ERROR');
+    var longChat = '甲'.repeat(250);
+    sendMsg(rm, ws1, { type: 'CHAT', text: longChat });
+    assert.strictEqual(ws1.last().type, 'ROOM');
+    assert.strictEqual(ws1.last().chat.length, 1);
+    assert.strictEqual(Array.from(ws1.last().chat[0].text).length, 200);
+  } finally {
+    rm.destroy();
+  }
+});
+
+test('2. Private rooms, JOIN, ADD_BOT, KICK, real 0-based seats, and lobby refresh', function () {
+  var rm = createRoomManager();
+  try {
+    var wsHost = createFakeWs();
+    var wsP2 = createFakeWs();
+    var wsLobby = createFakeWs();
+
+    sendMsg(rm, wsHost, { type: 'HELLO', clientId: hexId(), nickname: '房主' });
+    sendMsg(rm, wsP2, { type: 'HELLO', clientId: hexId(), nickname: '玩家二' });
+    sendMsg(rm, wsLobby, { type: 'HELLO', clientId: hexId(), nickname: '围观' });
+    wsHost.drain();
+    wsP2.drain();
+    wsLobby.drain();
+
+    // Private room does not appear in LIST or lobby broadcast
+    sendMsg(rm, wsHost, { type: 'CREATE', side: 'A', spirits: false, private: true });
+    var privCode = wsHost.last().code;
+    assert.strictEqual(wsLobby.drain().length, 0);
+    sendMsg(rm, wsLobby, { type: 'LIST' });
+    assert.deepStrictEqual(wsLobby.last(), { type: 'ROOMS', rooms: [] });
+
+    // Join case-insensitively
+    sendMsg(rm, wsP2, { type: 'JOIN', code: privCode.toLowerCase() });
+    var p2Room = wsP2.last();
+    var hostRoom = wsHost.last();
+    assert.strictEqual(p2Room.type, 'ROOM');
+    assert.strictEqual(p2Room.me, 1);
+    assert.strictEqual(p2Room.host, 0);
+    assert.strictEqual(hostRoom.me, 0);
+    assert.strictEqual(hostRoom.host, 0);
+    assert.strictEqual(p2Room.seats.length, 2);
+
+    // Non-host cannot ADD_BOT, KICK, or START
+    sendMsg(rm, wsP2, { type: 'ADD_BOT' });
+    assert.strictEqual(wsP2.last().type, 'ERROR');
+    sendMsg(rm, wsP2, { type: 'KICK', seat: 0 });
+    assert.strictEqual(wsP2.last().type, 'ERROR');
+    sendMsg(rm, wsP2, { type: 'START' });
+    assert.strictEqual(wsP2.last().type, 'ERROR');
+
+    // Host adds 2 bots -> 4 seats, 3rd ADD_BOT fails
+    sendMsg(rm, wsHost, { type: 'ADD_BOT' });
+    sendMsg(rm, wsHost, { type: 'ADD_BOT' });
+    assert.strictEqual(wsHost.last().seats.length, 4);
+    assert.strictEqual(wsHost.last().seats[2].bot, true);
+    assert.strictEqual(wsHost.last().seats[2].online, false);
+    sendMsg(rm, wsHost, { type: 'ADD_BOT' });
+    assert.strictEqual(wsHost.last().type, 'ERROR');
+
+    // Host cannot kick self; kicking seat 1 sends LEFT to P2
+    sendMsg(rm, wsHost, { type: 'KICK', seat: 0 });
+    assert.strictEqual(wsHost.last().type, 'ERROR');
+    wsP2.drain();
+    sendMsg(rm, wsHost, { type: 'KICK', seat: 1 });
+    assert.strictEqual(wsP2.last().type, 'LEFT');
+    assert.strictEqual(wsHost.last().seats.length, 3);
+    // Remaining bots shifted down in waiting phase
+    assert.strictEqual(wsHost.last().seats[1].bot, true);
+    assert.strictEqual(wsHost.last().seats[2].bot, true);
+  } finally {
+    rm.destroy();
+  }
+});
+
+test('3. Same clientId new connection replaces old connection & auto-resends ROOM', function () {
+  var rm = createRoomManager();
+  try {
+    var id1 = hexId();
+    var ws1Old = createFakeWs();
+    var ws1New = createFakeWs();
+
+    sendMsg(rm, ws1Old, { type: 'HELLO', clientId: id1, nickname: '一号' });
+    sendMsg(rm, ws1Old, { type: 'CREATE', side: 'A', spirits: true, private: false });
+    var code = ws1Old.last().code;
+    ws1Old.drain();
+
+    // New connection with same clientId
+    sendMsg(rm, ws1New, { type: 'HELLO', clientId: id1, nickname: '一号改名' });
+    assert.deepStrictEqual(ws1Old.drain(), [{ type: 'REPLACED' }]);
+    assert.strictEqual(ws1Old.closed, true);
+
+    var msgs = ws1New.drain();
+    assert.strictEqual(msgs.length, 2);
+    assert.deepStrictEqual(msgs[0], { type: 'WELCOME', code: code });
+    assert.strictEqual(msgs[1].type, 'ROOM');
+    assert.strictEqual(msgs[1].code, code);
+    assert.strictEqual(msgs[1].seats[0].name, '一号改名');
+
+    // Closing old socket must NOT mark client offline
+    rm.handleDisconnect(ws1Old);
+    var snap = rm.getRoomSnapshot(code);
+    assert.strictEqual(snap.seats[0].online, true);
+  } finally {
+    rm.destroy();
+  }
+});
+
+test('4. State redaction (no seed, null-filled bag/decks, hidden opponent spirit choices & discard)', function () {
+  var rm = createRoomManager();
+  try {
+    var ws0 = createFakeWs();
+    var ws1 = createFakeWs();
+    sendMsg(rm, ws0, { type: 'HELLO', clientId: hexId(), nickname: 'A' });
+    sendMsg(rm, ws1, { type: 'HELLO', clientId: hexId(), nickname: 'B' });
+
+    sendMsg(rm, ws0, { type: 'CREATE', side: 'A', spirits: true, private: false });
+    var code = ws0.last().code;
+    sendMsg(rm, ws1, { type: 'JOIN', code: code });
+    ws0.drain();
+    ws1.drain();
+
+    // Cannot start with 1 player (verified earlier, here 2 players start)
+    sendMsg(rm, ws0, { type: 'START' });
+
+    var r0 = ws0.last();
+    var r1 = ws1.last();
+    assert.strictEqual(r0.phase, 'playing');
+    assert.strictEqual(r0.me, 0);
+    assert.strictEqual(r1.me, 1);
+
+    // No seed
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(r0.state, 'seed'), false);
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(r1.state, 'seed'), false);
+
+    // Equal-length null arrays for bag, deck, spirit_deck
+    assert.ok(r0.state.bag.length > 0);
+    assert.ok(r0.state.bag.every(function (x) { return x === null; }));
+    assert.ok(r0.state.deck.length > 0);
+    assert.ok(r0.state.deck.every(function (x) { return x === null; }));
+    assert.ok(r0.state.spirit_deck.length > 0);
+    assert.ok(r0.state.spirit_deck.every(function (x) { return x === null; }));
+
+    // Seat 0 sees own 2 spirit choices, Seat 1's spirit choices hidden
+    assert.strictEqual(r0.state.players[0].spirit_choices.length, 2);
+    assert.strictEqual(typeof r0.state.players[0].spirit_choices[0], 'string');
+    assert.deepStrictEqual(r0.state.players[1].spirit_choices, []);
+
+    // Seat 1 sees own 2 spirit choices, Seat 0's spirit choices hidden
+    assert.deepStrictEqual(r1.state.players[0].spirit_choices, []);
+    assert.strictEqual(r1.state.players[1].spirit_choices.length, 2);
+    assert.strictEqual(typeof r1.state.players[1].spirit_choices[0], 'string');
+
+    // Seat 0 chooses spirit -> discarded_cards must remain hidden []
+    var spiritPick = r0.state.players[0].spirit_choices[0];
+    sendMsg(rm, ws0, {
+      type: 'ACTION',
+      rev: r0.rev,
+      action: { type: 'choose_spirit', card_id: spiritPick },
+    });
+    var afterPick1 = ws1.last();
+    assert.deepStrictEqual(afterPick1.state.discarded_cards, []);
+    assert.strictEqual(afterPick1.state.players[0].cards[0].id, spiritPick);
+  } finally {
+    rm.destroy();
+  }
+});
+
+test('5. Authoritative ACTION validation, rev checks, and intra-turn UNDO', function () {
+  var rm = createRoomManager();
+  try {
+    var ws0 = createFakeWs();
+    var ws1 = createFakeWs();
+    sendMsg(rm, ws0, { type: 'HELLO', clientId: hexId(), nickname: 'P0' });
+    sendMsg(rm, ws1, { type: 'HELLO', clientId: hexId(), nickname: 'P1' });
+
+    sendMsg(rm, ws0, { type: 'CREATE', side: 'A', spirits: false, private: false });
+    var code = ws0.last().code;
+    sendMsg(rm, ws1, { type: 'JOIN', code: code });
+    sendMsg(rm, ws0, { type: 'START' });
+
+    var r0 = ws0.last();
+    var r1 = ws1.last();
+    assert.strictEqual(r0.rev, 1);
+    assert.strictEqual(r0.canUndo, false);
+
+    // Wrong seat
+    sendMsg(rm, ws1, {
+      type: 'ACTION',
+      rev: r1.rev,
+      action: { type: 'take_tokens', group: 0 },
+    });
+    assert.strictEqual(ws1.last().type, 'ERROR');
+
+    // Wrong rev
+    sendMsg(rm, ws0, {
+      type: 'ACTION',
+      rev: r0.rev + 99,
+      action: { type: 'take_tokens', group: 0 },
+    });
+    assert.strictEqual(ws0.last().type, 'ERROR');
+
+    // Illegal action
+    sendMsg(rm, ws0, {
+      type: 'ACTION',
+      rev: r0.rev,
+      action: { type: 'end_turn' },
+    });
+    assert.strictEqual(ws0.last().type, 'ERROR');
+
+    // Valid take_tokens -> canUndo true for P0, false for P1
+    sendMsg(rm, ws0, {
+      type: 'ACTION',
+      rev: r0.rev,
+      action: { type: 'take_tokens', group: 0 },
+    });
+    r0 = ws0.last();
+    r1 = ws1.last();
+    assert.strictEqual(r0.rev, 2);
+    assert.strictEqual(r0.canUndo, true);
+    assert.strictEqual(r1.canUndo, false);
+    assert.deepStrictEqual(r0.lastAction, { type: 'take_tokens', group: 0, seat: 0 });
+
+    // Non-active player UNDO fails, wrong rev UNDO fails
+    sendMsg(rm, ws1, { type: 'UNDO', rev: r1.rev });
+    assert.strictEqual(ws1.last().type, 'ERROR');
+    sendMsg(rm, ws0, { type: 'UNDO', rev: r0.rev - 1 });
+    assert.strictEqual(ws0.last().type, 'ERROR');
+
+    // Valid UNDO restores token_groups[0], clears pending_tokens, increments rev
+    sendMsg(rm, ws0, { type: 'UNDO', rev: r0.rev });
+    r0 = ws0.last();
+    assert.strictEqual(r0.rev, 3);
+    assert.strictEqual(r0.canUndo, false);
+    assert.strictEqual(r0.state.pending_tokens.length, 0);
+    assert.strictEqual(r0.state.token_groups[0].length, 3);
+    assert.strictEqual(r0.lastAction, null);
+
+    // Complete full turn -> UNDO after end_turn fails
+    sendMsg(rm, ws0, { type: 'ACTION', rev: r0.rev, action: { type: 'take_tokens', group: 1 } });
+    for (var i = 0; i < 3; i++) {
+      r0 = ws0.last();
+      var color = r0.state.pending_tokens[0];
+      sendMsg(rm, ws0, {
+        type: 'ACTION',
+        rev: r0.rev,
+        action: { type: 'place_token', color: color, cell: i },
+      });
+    }
+    r0 = ws0.last();
+    sendMsg(rm, ws0, { type: 'ACTION', rev: r0.rev, action: { type: 'end_turn' } });
+    r0 = ws0.last();
+    r1 = ws1.last();
+    assert.strictEqual(r0.state.active_seat, 1);
+    assert.strictEqual(r0.canUndo, false);
+    assert.strictEqual(r1.canUndo, false);
+    sendMsg(rm, ws0, { type: 'UNDO', rev: r0.rev });
+    assert.strictEqual(ws0.last().type, 'ERROR');
+  } finally {
+    rm.destroy();
+  }
+});
+
+test('6. Full AI match completion + REMATCH by host returns room to waiting', async function () {
+  var rm = createRoomManager({ aiStepDelayMs: 1 });
+  try {
+    var ws0 = createFakeWs();
+    var wsLobby = createFakeWs();
+    sendMsg(rm, ws0, { type: 'HELLO', clientId: hexId(), nickname: '人机挑战者' });
+    sendMsg(rm, wsLobby, { type: 'HELLO', clientId: hexId(), nickname: '大厅' });
+
+    sendMsg(rm, ws0, { type: 'CREATE', side: 'A', spirits: false, private: false });
+    var code = ws0.last().code;
+    sendMsg(rm, ws0, { type: 'ADD_BOT' });
+    wsLobby.drain();
+
+    sendMsg(rm, ws0, { type: 'START' });
+    // Public room removed from lobby when started
+    assert.deepStrictEqual(wsLobby.last(), { type: 'ROOMS', rooms: [] });
+
+    // Human plays simple turns while AI auto-plays until finished
+    var safety = 0;
+    while (ws0.last().phase === 'playing' && safety < 200) {
+      safety++;
+      var snap = ws0.last();
+      if (snap.state.active_seat !== 0) {
+        await sleep(5);
+        continue;
+      }
+      var legal = E.legalActions(snap.state, 0);
+      var pick =
+        legal.find(function (a) { return a.type === 'end_turn'; }) ||
+        legal.find(function (a) { return a.type === 'place_token'; }) ||
+        legal.find(function (a) { return a.type === 'take_tokens'; }) ||
+        legal[0];
+      sendMsg(rm, ws0, { type: 'ACTION', rev: snap.rev, action: pick });
+    }
+
+    assert.strictEqual(ws0.last().phase, 'finished', 'Match should finish cleanly');
+    assert.strictEqual(ws0.last().state.status, 'finished');
+    var prevRev = ws0.last().rev;
+
+    wsLobby.drain();
+    sendMsg(rm, ws0, { type: 'REMATCH' });
+    var back = ws0.last();
+    assert.strictEqual(back.type, 'ROOM');
+    assert.strictEqual(back.phase, 'waiting');
+    assert.strictEqual(back.state, null);
+    assert.strictEqual(back.rev, prevRev + 1);
+    assert.strictEqual(back.seats.length, 2);
+
+    // Public room re-appears in lobby
+    assert.strictEqual(wsLobby.last().type, 'ROOMS');
+    assert.strictEqual(wsLobby.last().rooms.length, 1);
+    assert.strictEqual(wsLobby.last().rooms[0].code, code);
+  } finally {
+    rm.destroy();
+  }
+});
+
+test('7. Timers: 45s waiting kick + host transfer, 60s playing AI takeover + immediate restore', async function () {
+  var rm = createRoomManager({
+    waitingDisconnectMs: 60,
+    playingOfflineBotMs: 60,
+    allOfflineReclaimMs: 250,
+    aiStepDelayMs: 10,
+  });
+  try {
+    // Part A: Waiting disconnect 45s -> removed + host transferred
+    var idH = hexId();
+    var idG = hexId();
+    var wsH = createFakeWs();
+    var wsG = createFakeWs();
+    sendMsg(rm, wsH, { type: 'HELLO', clientId: idH, nickname: '原房主' });
+    sendMsg(rm, wsG, { type: 'HELLO', clientId: idG, nickname: '接任者' });
+    sendMsg(rm, wsH, { type: 'CREATE', side: 'A', spirits: false, private: false });
+    var code = wsH.last().code;
+    sendMsg(rm, wsG, { type: 'JOIN', code: code });
+
+    rm.handleDisconnect(wsH);
+    assert.strictEqual(wsG.last().seats[0].online, false);
+    await sleep(95);
+    var afterKick = wsG.last();
+    assert.strictEqual(afterKick.seats.length, 1);
+    assert.strictEqual(afterKick.host, 0);
+    assert.strictEqual(afterKick.me, 0);
+    assert.strictEqual(afterKick.seats[0].name, '接任者');
+
+    // Reconnecting old host gets WELCOME with null
+    var wsHRe = createFakeWs();
+    sendMsg(rm, wsHRe, { type: 'HELLO', clientId: idH, nickname: '原房主' });
+    assert.deepStrictEqual(wsHRe.last(), { type: 'WELCOME', code: null });
+
+    // Part B: Playing disconnect 60s -> AI takeover -> reconnect immediately restores
+    sendMsg(rm, wsHRe, { type: 'JOIN', code: code });
+    sendMsg(rm, wsG, { type: 'START' });
+    assert.strictEqual(wsG.last().state.active_seat, 0);
+
+    // Seat 0 (接任者) disconnects while active -> becomes autoBot after 60ms and AI acts
+    rm.handleDisconnect(wsG);
+    assert.strictEqual(wsHRe.last().seats[0].online, false);
+    await sleep(110);
+
+    var seenByP1 = wsHRe.last();
+    assert.strictEqual(seenByP1.seats[0].autoBot, true);
+    assert.ok(seenByP1.rev > 1, 'AutoBot should have played moves');
+
+    // Seat 0 reconnects -> immediately restores online=true, autoBot=false
+    var wsGRe = createFakeWs();
+    sendMsg(rm, wsGRe, { type: 'HELLO', clientId: idG, nickname: '接任者' });
+    var msgsG = wsGRe.drain();
+    assert.deepStrictEqual(msgsG[0], { type: 'WELCOME', code: code });
+    assert.strictEqual(msgsG[1].type, 'ROOM');
+    assert.strictEqual(msgsG[1].me, 0);
+    assert.strictEqual(msgsG[1].seats[0].online, true);
+    assert.strictEqual(msgsG[1].seats[0].autoBot, false);
+  } finally {
+    rm.destroy();
+  }
+});
+
+test('8. Active LEAVE -> AI takeover + host transfer; all offline -> pause AI & 180s reclaim', async function () {
+  var rm = createRoomManager({
+    playingOfflineBotMs: 40,
+    allOfflineReclaimMs: 90,
+    aiStepDelayMs: 15,
+  });
+  try {
+    var id0 = hexId();
+    var id1 = hexId();
+    var ws0 = createFakeWs();
+    var ws1 = createFakeWs();
+
+    sendMsg(rm, ws0, { type: 'HELLO', clientId: id0, nickname: '房主0' });
+    sendMsg(rm, ws1, { type: 'HELLO', clientId: id1, nickname: '玩家1' });
+    sendMsg(rm, ws0, { type: 'CREATE', side: 'A', spirits: false, private: false });
+    var code = ws0.last().code;
+    sendMsg(rm, ws1, { type: 'JOIN', code: code });
+    sendMsg(rm, ws0, { type: 'START' });
+
+    // Host actively leaves during playing -> seat 0 becomes permanent bot, host transfers to seat 1
+    sendMsg(rm, ws0, { type: 'LEAVE' });
+    assert.strictEqual(ws0.last().type, 'LEFT');
+    await sleep(30);
+    var p1View = ws1.last();
+    assert.strictEqual(p1View.host, 1);
+    assert.strictEqual(p1View.seats[0].bot, true);
+    assert.ok(p1View.rev >= 2, 'AI should immediately start taking seat 0 turn');
+
+    // Now the only remaining human (seat 1) goes offline -> AI must PAUSE, then room reclaimed after 90ms
+    rm.handleDisconnect(ws1);
+    var revAtDisconnect = rm.getRoomSnapshot(code).rev;
+    await sleep(45);
+    assert.strictEqual(
+      rm.getRoomSnapshot(code).rev,
+      revAtDisconnect,
+      'AI must pause while all humans are offline'
+    );
+
+    // Wait past reclaim timeout -> room destroyed
+    await sleep(75);
+    assert.strictEqual(rm.getRoomCount(), 0);
+    var ws1Re = createFakeWs();
+    sendMsg(rm, ws1Re, { type: 'HELLO', clientId: id1, nickname: '玩家1' });
+    assert.deepStrictEqual(ws1Re.last(), { type: 'WELCOME', code: null });
+  } finally {
+    rm.destroy();
+  }
+});
+
+test('9. Max 100 rooms cap & idle room cleanup', async function () {
+  var rm = createRoomManager({
+    maxRooms: 100,
+    idleRoomMs: 50,
+    idleCheckIntervalMs: 0,
+  });
+  try {
+    var sockets = [];
+    for (var i = 0; i < 100; i++) {
+      var ws = createFakeWs();
+      sendMsg(rm, ws, { type: 'HELLO', clientId: hexId(), nickname: 'U' + i });
+      sendMsg(rm, ws, { type: 'CREATE', side: 'A', spirits: false, private: true });
+      assert.strictEqual(ws.last().type, 'ROOM');
+      sockets.push(ws);
+    }
+    assert.strictEqual(rm.getRoomCount(), 100);
+
+    var ws101 = createFakeWs();
+    sendMsg(rm, ws101, { type: 'HELLO', clientId: hexId(), nickname: 'Overflow' });
+    sendMsg(rm, ws101, { type: 'CREATE', side: 'A', spirits: false, private: false });
+    assert.strictEqual(ws101.last().type, 'ERROR');
+    assert.strictEqual(rm.getRoomCount(), 100);
+
+    // Idle sweep closes idle rooms and notifies online clients with LEFT
+    await sleep(70);
+    rm.sweepIdle();
+    assert.strictEqual(rm.getRoomCount(), 0);
+    assert.strictEqual(sockets[0].last().type, 'LEFT');
+
+    // Capacity freed
+    sendMsg(rm, ws101, { type: 'CREATE', side: 'A', spirits: false, private: false });
+    assert.strictEqual(ws101.last().type, 'ROOM');
+    assert.strictEqual(rm.getRoomCount(), 1);
+  } finally {
+    rm.destroy();
+  }
+});
+
+test('10. index.js HTTP /api/health, 404 non-static, PORT, /ws upgrade, and 30s ping heartbeat', async function () {
+  var wsLoad = ensureWsModuleForIndexTest();
+  var WebSocketClient = wsLoad.module.WebSocket || wsLoad.module;
+  var { createServer } = require('../server/index.js');
+
+  var srv = createServer({
+    heartbeatIntervalMs: 45,
+    roomManagerOptions: { idleCheckIntervalMs: 0 },
+  });
+
+  try {
+    var addr = await srv.start(0, '127.0.0.1');
+    var baseUrl = 'http://127.0.0.1:' + addr.port;
+    var wsUrl = 'ws://127.0.0.1:' + addr.port + '/ws';
+
+    // 1. /api/health initial
+    var healthRes = await fetch(baseUrl + '/api/health');
+    assert.strictEqual(healthRes.status, 200);
+    var healthJson = await healthRes.json();
+    assert.deepStrictEqual(healthJson, {
+      ok: true,
+      service: 'harmonies-web',
+      rooms: 0,
+      clients: 0,
+    });
+
+    // 2. Non-health routes return 404 (no static files)
+    var staticRes = await fetch(baseUrl + '/index.html');
+    assert.strictEqual(staticRes.status, 404);
+
+    // 3. Invalid WS path rejected
+    await new Promise(function (resolve, reject) {
+      var badWs = new WebSocketClient('ws://127.0.0.1:' + addr.port + '/other');
+      badWs.on('unexpected-response', function (_req, res) {
+        assert.strictEqual(res.statusCode, 404);
+        resolve();
+      });
+      badWs.on('error', function () {
+        resolve();
+      });
+      badWs.on('open', function () {
+        badWs.close();
+        reject(new Error('Should not upgrade /other'));
+      });
+    });
+
+    // 4. Connect WS client on /ws, HELLO -> WELCOME, CREATE -> ROOM, health counts
+    var client1 = new WebSocketClient(wsUrl);
+    var inbox1 = [];
+    await new Promise(function (resolve, reject) {
+      client1.on('open', resolve);
+      client1.on('error', reject);
+    });
+    client1.on('message', function (raw) {
+      inbox1.push(JSON.parse(raw.toString('utf8')));
+    });
+
+    client1.send(JSON.stringify({ type: 'HELLO', clientId: hexId(), nickname: 'TCP玩家' }));
+    await sleep(30);
+    assert.deepStrictEqual(inbox1[0], { type: 'WELCOME', code: null });
+
+    client1.send(JSON.stringify({ type: 'CREATE', side: 'A', spirits: true, private: false }));
+    await sleep(30);
+    assert.strictEqual(inbox1[1].type, 'ROOM');
+
+    var healthRes2 = await fetch(baseUrl + '/api/health');
+    var healthJson2 = await healthRes2.json();
+    assert.deepStrictEqual(healthJson2, {
+      ok: true,
+      service: 'harmonies-web',
+      rooms: 1,
+      clients: 1,
+    });
+
+    client1.close();
+    await sleep(30);
+
+    // 5. Heartbeat terminates silent client if it stops answering pong (test with shim or raw socket)
+    if (wsLoad.shimmed) {
+      var silent = new WebSocketClient(wsUrl);
+      await new Promise(function (resolve, reject) {
+        silent.on('open', resolve);
+        silent.on('error', reject);
+      });
+      silent.setAutoPong(false);
+      var closedByHeartbeat = await new Promise(function (resolve) {
+        var timer = setTimeout(function () { resolve(false); }, 400);
+        silent.on('close', function () {
+          clearTimeout(timer);
+          resolve(true);
+        });
+      });
+      assert.strictEqual(closedByHeartbeat, true);
+    }
+  } finally {
+    await srv.close();
+  }
+});
+
+test('11. Solo-vs-Bot playing room skips 180s reclaim & idle sweep, pauses/resumes AI, destroys on LEAVE', async function () {
+  var rm = createRoomManager({
+    playingOfflineBotMs: 30,
+    allOfflineReclaimMs: 60,
+    idleRoomMs: 60,
+    disconnectedClientTtlMs: 60,
+    aiStepDelayMs: 20,
+    idleCheckIntervalMs: 0,
+  });
+  try {
+    var id0 = hexId();
+    var ws0 = createFakeWs();
+
+    sendMsg(rm, ws0, { type: 'HELLO', clientId: id0, nickname: '单人AI房主' });
+    sendMsg(rm, ws0, { type: 'CREATE', side: 'A', spirits: false, private: true });
+    var code = ws0.last().code;
+    sendMsg(rm, ws0, { type: 'ADD_BOT' });
+    sendMsg(rm, ws0, { type: 'START' });
+
+    // Human completes turn 1 -> active_seat becomes 1 (bot's turn)
+    var snap = ws0.last();
+    sendMsg(rm, ws0, { type: 'ACTION', rev: snap.rev, action: { type: 'take_tokens', group: 0 } });
+    for (var i = 0; i < 3; i++) {
+      snap = ws0.last();
+      sendMsg(rm, ws0, {
+        type: 'ACTION',
+        rev: snap.rev,
+        action: { type: 'place_token', color: snap.state.pending_tokens[0], cell: i },
+      });
+    }
+    snap = ws0.last();
+    sendMsg(rm, ws0, { type: 'ACTION', rev: snap.rev, action: { type: 'end_turn' } });
+    snap = ws0.last();
+    assert.strictEqual(snap.state.active_seat, 1);
+
+    // Disconnect immediately while it's AI's turn
+    rm.handleDisconnect(ws0);
+    var revAtDisconnect = rm.getRoomSnapshot(code).rev;
+
+    // Wait past allOfflineReclaimMs (60ms) + idleRoomMs (60ms) + disconnectedClientTtlMs (60ms)
+    await sleep(100);
+    rm.sweepIdle();
+
+    // Room must still exist, and AI must have remained paused while offline
+    assert.strictEqual(rm.getRoomCount(), 1, 'Solo-vs-bot playing room must NOT be reclaimed or swept');
+    var pausedSnap = rm.getRoomSnapshot(code);
+    assert.ok(pausedSnap !== null);
+    assert.strictEqual(pausedSnap.rev, revAtDisconnect, 'AI must pause while solo human is offline');
+    assert.strictEqual(pausedSnap.seats[0].online, false);
+    assert.strictEqual(pausedSnap.seats[0].autoBot, false);
+
+    // Reconnect while it is AI's turn -> WELCOME {code} + ROOM + AI resumes!
+    var ws0Re = createFakeWs();
+    sendMsg(rm, ws0Re, { type: 'HELLO', clientId: id0, nickname: '单人AI房主' });
+    var reMsgs = ws0Re.drain();
+    assert.deepStrictEqual(reMsgs[0], { type: 'WELCOME', code: code });
+    assert.strictEqual(reMsgs[1].type, 'ROOM');
+    assert.strictEqual(reMsgs[1].me, 0);
+    assert.strictEqual(reMsgs[1].seats[0].online, true);
+    assert.strictEqual(reMsgs[1].seats[0].autoBot, false);
+    assert.strictEqual(reMsgs[1].state.active_seat, 1);
+
+    // Wait for AI to resume and finish its turn back to seat 0
+    var resumeDeadline = Date.now() + 2000;
+    var afterResume = ws0Re.last();
+    while (
+      Date.now() < resumeDeadline &&
+      (!afterResume || afterResume.state.active_seat !== 0)
+    ) {
+      await sleep(25);
+      afterResume = ws0Re.last();
+    }
+    assert.ok(afterResume && afterResume.rev > revAtDisconnect, 'AI must resume after reconnect');
+    assert.strictEqual(afterResume.state.active_seat, 0);
+
+    // Active LEAVE still destroys the solo-vs-bot room immediately
+    sendMsg(rm, ws0Re, { type: 'LEAVE' });
+    assert.strictEqual(ws0Re.last().type, 'LEFT');
+    assert.strictEqual(rm.getRoomCount(), 0);
+
+    var ws0AfterLeave = createFakeWs();
+    sendMsg(rm, ws0AfterLeave, { type: 'HELLO', clientId: id0, nickname: '单人AI房主' });
+    assert.deepStrictEqual(ws0AfterLeave.last(), { type: 'WELCOME', code: null });
+  } finally {
+    rm.destroy();
+  }
+});
+
+
+test('12. /api/health rooms matches public waiting rooms only, and solo-vs-bot eventually expires', async function () {
+  var wsLoad = ensureWsModuleForIndexTest();
+  var WebSocketClient = wsLoad.module.WebSocket || wsLoad.module;
+  var { createServer } = require('../server/index.js');
+
+  var srv = createServer({
+    heartbeatIntervalMs: 0,
+    roomManagerOptions: {
+      waitingDisconnectMs: 200,
+      allOfflineReclaimMs: 60,
+      idleRoomMs: 60,
+      soloVsBotIdleRoomMs: 260,
+      aiStepDelayMs: 20,
+      idleCheckIntervalMs: 0,
+    },
+  });
+
+  try {
+    var addr = await srv.start(0, '127.0.0.1');
+    var baseUrl = 'http://127.0.0.1:' + addr.port;
+    var wsUrl = 'ws://127.0.0.1:' + addr.port + '/ws';
+
+    async function getHealth() {
+      var res = await fetch(baseUrl + '/api/health');
+      return await res.json();
+    }
+
+    async function connectClient(name) {
+      var ws = new WebSocketClient(wsUrl);
+      var inbox = [];
+      await new Promise(function (resolve, reject) {
+        ws.on('open', resolve);
+        ws.on('error', reject);
+      });
+      ws.on('message', function (raw) {
+        inbox.push(JSON.parse(raw.toString('utf8')));
+      });
+      ws.send(JSON.stringify({ type: 'HELLO', clientId: hexId(), nickname: name }));
+      await sleep(25);
+      return { ws: ws, inbox: inbox };
+    }
+
+    var cPub = await connectClient('公开房主');
+    var cPriv = await connectClient('私密房主');
+    var cSolo = await connectClient('单人AI房主');
+
+    // Public waiting room -> counted in /api/health
+    cPub.ws.send(JSON.stringify({ type: 'CREATE', side: 'A', spirits: false, private: false }));
+    // Private waiting room -> NOT counted in /api/health
+    cPriv.ws.send(JSON.stringify({ type: 'CREATE', side: 'A', spirits: false, private: true }));
+    // Public room that starts solo-vs-bot -> NOT counted once playing
+    cSolo.ws.send(JSON.stringify({ type: 'CREATE', side: 'A', spirits: false, private: false }));
+    await sleep(30);
+    cSolo.ws.send(JSON.stringify({ type: 'ADD_BOT' }));
+    await sleep(20);
+    cSolo.ws.send(JSON.stringify({ type: 'START' }));
+    await sleep(30);
+
+    var h1 = await getHealth();
+    assert.strictEqual(h1.rooms, 1, '/api/health rooms must equal visible public waiting rooms only');
+    assert.strictEqual(srv.roomManager.getRoomCount(), 3);
+
+    // Public waiting room host disconnects -> hidden immediately from /api/health
+    cPub.ws.close();
+    await sleep(30);
+    var h2 = await getHealth();
+    assert.strictEqual(h2.rooms, 0, 'Offline waiting room must not be counted in /api/health');
+
+    // Solo-vs-bot player disconnects -> still preserved past idleRoomMs (60ms), then swept past soloVsBotIdleRoomMs (140ms)
+    cSolo.ws.close();
+    cPriv.ws.close();
+    await sleep(80);
+    srv.roomManager.sweepIdle();
+    assert.strictEqual(srv.roomManager.getRoomCount(), 1, 'Solo-vs-bot room survives normal idleRoomMs');
+    assert.strictEqual((await getHealth()).rooms, 0, 'Offline solo-vs-bot room must not be counted in /api/health');
+
+    await sleep(160);
+    srv.roomManager.sweepIdle();
+    assert.strictEqual(srv.roomManager.getRoomCount(), 0, 'Abandoned solo-vs-bot room expires after soloVsBotIdleRoomMs');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('13. index.js standalone serveStatic serves /harmonies/ assets, health, and blocks traversal', async function () {
+  ensureWsModuleForIndexTest();
+  var { createServer } = require('../server/index.js');
+
+  var srv = createServer({
+    heartbeatIntervalMs: 0,
+    serveStatic: true,
+    roomManagerOptions: { idleCheckIntervalMs: 0 },
+  });
+
+  try {
+    var addr = await srv.start(0, '127.0.0.1');
+    var baseUrl = 'http://127.0.0.1:' + addr.port;
+
+    var rootRes = await fetch(baseUrl + '/', { redirect: 'manual' });
+    assert.strictEqual(rootRes.status, 302);
+    assert.strictEqual(rootRes.headers.get('location'), '/harmonies/');
+
+    var htmlRes = await fetch(baseUrl + '/harmonies/');
+    assert.strictEqual(htmlRes.status, 200);
+    assert.ok((htmlRes.headers.get('content-type') || '').includes('text/html'));
+    var htmlBody = await htmlRes.text();
+    assert.ok(htmlBody.includes('自然和弦'));
+
+    var svgRes = await fetch(baseUrl + '/harmonies/cards/h01.svg');
+    assert.strictEqual(svgRes.status, 200);
+    assert.ok((svgRes.headers.get('content-type') || '').includes('image/svg+xml'));
+
+    var healthRes = await fetch(baseUrl + '/harmonies/api/health');
+    assert.strictEqual(healthRes.status, 200);
+    var healthJson = await healthRes.json();
+    assert.strictEqual(healthJson.ok, true);
+
+    var traversalRes = await fetch(baseUrl + '/harmonies/%2e%2e/server/index.js');
+    assert.strictEqual(traversalRes.status, 404);
+  } finally {
+    await srv.close();
+  }
+});
+
+async function runAll() {
+  console.log('=== Harmonies Multiplayer Server Tests ===');
+  var passed = 0;
+  for (var i = 0; i < tests.length; i++) {
+    var t = tests[i];
+    try {
+      await t.fn();
+      passed++;
+      console.log('  [PASS] ' + t.name);
+    } catch (err) {
+      console.error('  [FAIL] ' + t.name);
+      console.error(err);
+      process.exitCode = 1;
+      break;
+    }
+  }
+  console.log('Summary: ' + passed + '/' + tests.length + ' passed.');
+}
+
+runAll();

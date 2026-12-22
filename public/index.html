@@ -1,0 +1,692 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>自然和弦 · HARMONIES</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="online.css" />
+</head>
+<body class="in-lobby-hub">
+  <!-- Decorative tabletop botanical & antique gold corner filigree -->
+  <div class="table-backdrop" aria-hidden="true">
+    <svg class="corner-ornament corner-tl" viewBox="0 0 180 180" fill="none">
+      <path d="M12 162 V28 Q12 12 28 12 H162" stroke="#d9b468" stroke-opacity="0.34" stroke-width="1.5"/>
+      <path d="M22 140 V34 Q22 22 34 22 H140" stroke="#d9b468" stroke-opacity="0.18" stroke-width="1"/>
+      <path d="M26 98 C34 62 60 36 98 26" stroke="#85b592" stroke-opacity="0.22" stroke-width="1.4" stroke-linecap="round"/>
+      <path d="M44 68 C30 58 28 42 42 36 C54 44 54 60 44 68 Z" fill="#6aa183" fill-opacity="0.16" stroke="#d9b468" stroke-opacity="0.24" stroke-width="0.9"/>
+      <path d="M68 44 C58 30 42 28 36 42 C44 54 60 54 68 44 Z" fill="#88bc93" fill-opacity="0.14" stroke="#d9b468" stroke-opacity="0.22" stroke-width="0.9"/>
+      <circle cx="24" cy="24" r="4" fill="#d9b468" fill-opacity="0.36"/>
+      <circle cx="96" cy="26" r="2.2" fill="#d9b468" fill-opacity="0.32"/>
+      <circle cx="26" cy="96" r="2.2" fill="#d9b468" fill-opacity="0.32"/>
+    </svg>
+    <svg class="corner-ornament corner-tr" viewBox="0 0 180 180" fill="none">
+      <path d="M12 162 V28 Q12 12 28 12 H162" stroke="#d9b468" stroke-opacity="0.34" stroke-width="1.5"/>
+      <path d="M22 140 V34 Q22 22 34 22 H140" stroke="#d9b468" stroke-opacity="0.18" stroke-width="1"/>
+      <path d="M26 98 C34 62 60 36 98 26" stroke="#85b592" stroke-opacity="0.22" stroke-width="1.4" stroke-linecap="round"/>
+      <path d="M44 68 C30 58 28 42 42 36 C54 44 54 60 44 68 Z" fill="#6aa183" fill-opacity="0.16" stroke="#d9b468" stroke-opacity="0.24" stroke-width="0.9"/>
+      <path d="M68 44 C58 30 42 28 36 42 C44 54 60 54 68 44 Z" fill="#88bc93" fill-opacity="0.14" stroke="#d9b468" fill-opacity="0.22" stroke-width="0.9"/>
+      <circle cx="24" cy="24" r="4" fill="#d9b468" fill-opacity="0.36"/>
+    </svg>
+    <svg class="corner-ornament corner-bl" viewBox="0 0 180 180" fill="none">
+      <path d="M12 162 V28 Q12 12 28 12 H162" stroke="#d9b468" stroke-opacity="0.28" stroke-width="1.5"/>
+      <path d="M44 68 C30 58 28 42 42 36 C54 44 54 60 44 68 Z" fill="#6aa183" fill-opacity="0.13" stroke="#d9b468" stroke-opacity="0.2" stroke-width="0.9"/>
+      <circle cx="24" cy="24" r="3.5" fill="#d9b468" fill-opacity="0.3"/>
+    </svg>
+    <svg class="corner-ornament corner-br" viewBox="0 0 180 180" fill="none">
+      <path d="M12 162 V28 Q12 12 28 12 H162" stroke="#d9b468" stroke-opacity="0.28" stroke-width="1.5"/>
+      <path d="M44 68 C30 58 28 42 42 36 C54 44 54 60 44 68 Z" fill="#6aa183" fill-opacity="0.13" stroke="#d9b468" stroke-opacity="0.2" stroke-width="0.9"/>
+      <circle cx="24" cy="24" r="3.5" fill="#d9b468" fill-opacity="0.3"/>
+    </svg>
+  </div>
+
+  <!-- Top Header Bar -->
+  <header class="top-bar">
+    <div class="top-left">
+      <a href="/" class="tactile-btn btn-ghost btn-back" title="返回">
+        <span class="btn-ico" aria-hidden="true">←</span>
+        <span class="btn-txt">返回</span>
+      </a>
+      <div class="brand-lockup">
+        <svg class="brand-hex" viewBox="0 0 36 36" aria-hidden="true">
+          <polygon points="18,2 32,10 32,26 18,34 4,26 4,10" fill="url(#brandGoldGrad)" stroke="#f6dfa0" stroke-width="1.4"/>
+          <path d="M18 26 V11 M18 17 C12 14 11 20 18 22 C25 20 24 14 18 17 Z" fill="#17443e" stroke="#17443e" stroke-width="1.2" stroke-linejoin="round"/>
+          <defs>
+            <linearGradient id="brandGoldGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#f3d68b"/>
+              <stop offset="100%" stop-color="#b88435"/>
+            </linearGradient>
+          </defs>
+        </svg>
+        <div class="brand-titles">
+          <h1>自然和弦</h1>
+          <span class="brand-sub">HARMONIES</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="top-center" id="top-status-cluster">
+      <div class="meta-pill round-pill" id="round-pill">第 1 轮</div>
+      <div class="meta-pill side-pill" id="side-pill">A面 · 河流</div>
+      <div class="meta-pill final-pill hidden" id="final-pill">终局轮</div>
+      <div class="meta-pill counter-pill" id="bag-pill" title="布袋剩余地形圆片">袋 105</div>
+      <div class="meta-pill counter-pill" id="deck-pill" title="牌库剩余动物牌">牌 27</div>
+    </div>
+
+    <div class="top-right">
+      <button type="button" class="tactile-btn btn-emerald btn-online-nav" id="btn-online" title="返回大厅或查看联机房间">
+        <span class="btn-ico" aria-hidden="true">🌐</span>
+        <span class="btn-txt" id="online-btn-txt">大厅</span>
+        <span class="online-status-dot hidden" id="online-status-dot" aria-hidden="true"></span>
+        <span class="online-unread-badge hidden" id="online-unread-badge">0</span>
+      </button>
+      <button type="button" class="tactile-btn btn-wood" id="btn-tutorial" title="分步实操教程与规则速查">
+        <span class="btn-ico" aria-hidden="true">📖</span>
+        <span class="btn-txt">教程</span>
+      </button>
+      <button type="button" class="tactile-btn btn-wood" id="btn-sound" title="开关木质音效">
+        <span class="btn-ico" id="sound-ico" aria-hidden="true">🔊</span>
+        <span class="btn-txt" id="sound-txt">音效</span>
+      </button>
+      <button type="button" class="tactile-btn btn-gold" id="btn-new-game" title="设置模式并开始新局">
+        <span class="btn-ico" aria-hidden="true">✦</span>
+        <span class="btn-txt">新局</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Interactive Tutorial Floating Banner (only active during tutorial) -->
+  <div class="tutorial-banner hidden" id="tutorial-banner" role="region" aria-live="polite">
+    <div class="tutorial-banner-inner">
+      <div class="tutorial-step-badge" id="tutorial-step-badge">步骤 1 / 6</div>
+      <div class="tutorial-copy">
+        <strong id="tutorial-title">欢迎来到自然和弦</strong>
+        <span id="tutorial-desc">跟着金色光圈实操一回合即可掌握全部规则。</span>
+      </div>
+      <div class="tutorial-actions">
+        <button type="button" class="tactile-btn btn-gold btn-sm hidden" id="btn-tutorial-next">继续</button>
+        <button type="button" class="tactile-btn btn-ghost btn-sm" id="btn-tutorial-restart">重来</button>
+        <button type="button" class="tactile-btn btn-ghost btn-sm" id="btn-tutorial-exit">退出教程</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Online Match Strip (only active during online match) -->
+  <div class="online-match-bar hidden" id="online-match-bar" role="region" aria-label="联机对局状态栏">
+    <div class="online-match-bar-inner">
+      <div class="online-match-info">
+        <span class="online-room-chip" id="online-match-room-code">房间 ----</span>
+        <span class="online-conn-label" id="online-match-conn">● 已连接</span>
+      </div>
+      <div class="online-match-actions">
+        <button type="button" class="tactile-btn btn-gold btn-sm hidden" id="btn-online-bar-rematch">回房再来 ✦</button>
+        <button type="button" class="tactile-btn btn-wood btn-sm" id="btn-online-bar-chat">
+          <span>💬 聊天</span>
+          <span class="online-unread-badge hidden" id="online-drawer-unread-badge">0</span>
+        </button>
+        <button type="button" class="tactile-btn btn-danger-wood btn-sm" id="btn-online-bar-leave">退出回大厅</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Tabletop Shell -->
+  <div class="table-shell">
+    <!-- Top Supply Zone: 5 Token Groups + 5 Public Animal Cards -->
+    <section class="supply-stage" aria-label="中央公共供应区">
+      <div class="supply-block token-supply-block" id="token-supply-block">
+        <div class="section-head">
+          <div class="section-title">
+            <span class="gold-diamond" aria-hidden="true">◆</span>
+            <span>中央圆片盘</span>
+          </div>
+          <span class="section-hint" id="token-supply-hint">选一组 3 枚圆片</span>
+        </div>
+        <div class="token-groups-tray" id="token-groups-tray"></div>
+      </div>
+
+      <div class="supply-divider" aria-hidden="true"></div>
+
+      <div class="supply-block market-supply-block" id="market-supply-block">
+        <div class="section-head">
+          <div class="section-title">
+            <span class="gold-diamond" aria-hidden="true">◆</span>
+            <span>公共动物牌</span>
+          </div>
+          <span class="section-hint" id="market-supply-hint">点卡面放大与拿取（每回合限 1 张）</span>
+        </div>
+        <div class="market-cards-row" id="market-cards-row"></div>
+      </div>
+    </section>
+
+    <!-- Mobile Collapsed Opponents / Solo Summary Bar -->
+    <div class="mobile-opponents-strip" id="mobile-opponents-strip">
+      <div class="mobile-opp-summary" id="mobile-opp-summary">对手：林溪 0分</div>
+      <button type="button" class="tactile-btn btn-wood btn-xs" id="btn-mobile-opp-toggle">查看详情 ▾</button>
+    </div>
+
+    <!-- Lower Main Play Area -->
+    <main class="play-area">
+      <!-- Left: Player Hand Cards & Completed Archive -->
+      <section class="hand-panel panel-card" id="hand-panel" aria-label="我的动物手牌">
+        <div class="section-head">
+          <div class="section-title">
+            <span class="gold-diamond" aria-hidden="true">◆</span>
+            <span>我的手牌</span>
+            <span class="count-chip" id="hand-count-chip">0 / 4</span>
+          </div>
+          <span class="section-hint" id="hand-hint">点击放大或安置动物</span>
+        </div>
+
+        <div class="hand-cards-grid" id="hand-cards-grid"></div>
+
+        <div class="archive-section" id="archive-section">
+          <div class="archive-head">
+            <span>已完成归档</span>
+            <span class="count-chip chip-done" id="archive-count-chip">0</span>
+          </div>
+          <div class="archive-list" id="archive-list"></div>
+        </div>
+      </section>
+
+      <!-- Center Hero: Large Warm Parchment Hex Board + Controls + Live Score Ribbon -->
+      <section class="board-stage" id="board-stage" aria-label="个人羊皮纸地图板">
+        <!-- Contextual Turn Prompt & Tactile Action Bar -->
+        <div class="turn-command-bar" id="turn-command-bar">
+          <div class="turn-guide-row">
+            <div class="turn-actor-dot" id="turn-actor-dot"></div>
+            <div class="turn-guide-text" id="turn-guide-text">你的回合：请从上方中央盘拿取一组三枚圆片</div>
+          </div>
+
+          <div class="turn-controls-row">
+            <!-- Pending Tokens Dock (visible when holding 1..3 tokens) -->
+            <div class="pending-dock" id="pending-dock"></div>
+
+            <!-- Animal Placement Mode Pill -->
+            <div class="animal-mode-bar hidden" id="animal-mode-bar">
+              <span class="animal-mode-text" id="animal-mode-text">点击高亮格安置动物</span>
+              <button type="button" class="tactile-btn btn-ghost btn-xs" id="btn-cancel-animal">取消</button>
+            </div>
+
+            <div class="action-btn-group">
+              <button type="button" class="tactile-btn btn-wood btn-sm" id="btn-undo" disabled title="撤销本回合上一步操作">
+                <span>↶ 撤销</span>
+              </button>
+              <button type="button" class="tactile-btn btn-emerald btn-sm" id="btn-end-turn" disabled title="放完三枚圆片后结束本回合">
+                <span>结束回合 ✓</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="stack-tip-line" id="stack-tip-line">提示：点击任意卡面可放大查看栖息地并拿牌或安置动物。</div>
+        </div>
+
+        <!-- Warm Parchment Hex Board Frame -->
+        <div class="parchment-frame" id="parchment-frame" data-side="A">
+          <div class="parchment-rim-label rim-tl" id="board-side-badge">A面 · 河流版图</div>
+          <div class="parchment-rim-label rim-tr" id="board-empty-badge">剩余空格 23</div>
+          <div class="board-svg-wrap" id="board-svg-wrap">
+            <svg id="player-board-svg" class="hex-board-svg" viewBox="0 0 520 536" role="img" aria-label="自然和弦23格六角棋盘"></svg>
+            <div class="board-fx-layer" id="board-fx-layer" aria-hidden="true"></div>
+          </div>
+          <div class="board-hover-caption" id="board-hover-caption">悬停或点击六角格查看叠层与规则</div>
+        </div>
+
+        <!-- Live Score Breakdown Ribbon -->
+        <div class="score-ribbon" id="score-ribbon" aria-label="实时得分细分"></div>
+      </section>
+
+      <!-- Right: Opponents & Scoreboard (or Solo Sun Rating) + Activity Log -->
+      <aside class="opponents-panel panel-card" id="opponents-panel" aria-label="对手与得分概览">
+        <div class="section-head">
+          <div class="section-title">
+            <span class="gold-diamond" aria-hidden="true">◆</span>
+            <span id="opponents-panel-title">对手与比分</span>
+          </div>
+          <span class="section-hint" id="opponents-panel-hint">点对手可查看完整棋盘</span>
+        </div>
+
+        <div class="opponents-list" id="opponents-list"></div>
+
+        <div class="log-section">
+          <div class="archive-head">
+            <span>对局动态</span>
+            <span class="count-chip" id="turn-counter-chip">第 1 轮</span>
+          </div>
+          <ul class="activity-log" id="activity-log"></ul>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <!-- Modal: Card Detail Enlargement + Take / Place Animal -->
+  <div class="modal-backdrop hidden" id="card-modal" role="dialog" aria-modal="true" aria-labelledby="card-modal-title">
+    <div class="modal-sheet modal-card-detail">
+      <button type="button" class="modal-close" data-close-modal="card-modal" aria-label="关闭">✕</button>
+      <div class="card-detail-layout">
+        <div class="card-detail-art-wrap">
+          <img id="card-modal-img" class="card-detail-img" alt="卡牌插画" />
+          <div class="card-detail-progress-overlay" id="card-modal-progress"></div>
+        </div>
+        <div class="card-detail-info">
+          <div class="card-detail-badges" id="card-modal-badges"></div>
+          <h2 id="card-modal-title">动物详情</h2>
+          <p class="card-detail-sub" id="card-modal-sub"></p>
+
+          <div class="detail-box">
+            <div class="detail-box-label">栖息地构型（可 6 方向旋转，不可镜像）</div>
+            <div class="detail-pattern-list" id="card-modal-pattern"></div>
+          </div>
+
+          <div class="detail-box">
+            <div class="detail-box-label" id="card-modal-score-label">得分阶梯（按最高已解锁值计分）</div>
+            <div class="detail-points-row" id="card-modal-points"></div>
+          </div>
+
+          <div class="detail-status-note" id="card-modal-status"></div>
+
+          <div class="detail-action-row" id="card-modal-actions"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Nature's Spirit 2-Choose-1 -->
+  <div class="modal-backdrop hidden" id="spirit-modal" role="dialog" aria-modal="true" aria-labelledby="spirit-modal-title">
+    <div class="modal-sheet modal-spirit">
+      <div class="modal-header">
+        <span class="modal-eyebrow">✦ 自然之灵 · 开局二选一</span>
+        <h2 id="spirit-modal-title">选择你的自然之灵</h2>
+        <p class="modal-lead">自然之灵占用 1 个未完成手牌位；在其栖息地上安置绿色方块后，将在终局与实时计分中触发专属加分。</p>
+      </div>
+      <div class="spirit-choices-grid" id="spirit-choices-grid"></div>
+    </div>
+  </div>
+
+  <!-- Modal: New Game Setup -->
+  <div class="modal-backdrop hidden" id="new-game-modal" role="dialog" aria-modal="true" aria-labelledby="new-game-title">
+    <div class="modal-sheet modal-setup">
+      <button type="button" class="modal-close" data-close-modal="new-game-modal" aria-label="关闭">✕</button>
+      <div class="modal-header">
+        <span class="modal-eyebrow">✦ 新开对局</span>
+        <h2 id="new-game-title">设置自然和弦对局</h2>
+      </div>
+
+      <div class="setup-group">
+        <label class="setup-label">对局模式（人数与 AI 数量）</label>
+        <div class="setup-options-grid cols-2" id="setup-players-group">
+          <button type="button" class="setup-opt" data-players="1">
+            <strong>单人挑战</strong>
+            <span>1 人 · 3组圆片/3张牌 · 太阳评级</span>
+          </button>
+          <button type="button" class="setup-opt selected" data-players="2">
+            <strong>人机双人（默认）</strong>
+            <span>你 vs 1 位 AI 对手（林溪）</span>
+          </button>
+          <button type="button" class="setup-opt" data-players="3">
+            <strong>人机三人</strong>
+            <span>你 vs 2 位 AI 对手</span>
+          </button>
+          <button type="button" class="setup-opt" data-players="4">
+            <strong>人机四人</strong>
+            <span>你 vs 3 位 AI 对手</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="setup-group">
+        <label class="setup-label">地图版面</label>
+        <div class="setup-options-grid cols-2" id="setup-side-group">
+          <button type="button" class="setup-opt selected" data-side="A">
+            <strong>A 面 · 河流</strong>
+            <span>水域按最长最短路径计分（0/2/5/8/11/15+4）</span>
+          </button>
+          <button type="button" class="setup-opt" data-side="B">
+            <strong>B 面 · 岛屿</strong>
+            <span>每个被水域分隔的陆地区域各得 5 分</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="setup-group">
+        <label class="setup-label">自然之灵模块</label>
+        <div class="setup-options-grid cols-2" id="setup-spirits-group">
+          <button type="button" class="setup-opt selected" data-spirits="false">
+            <strong>基础模式</strong>
+            <span>32 张经典动物牌，轻松上手</span>
+          </button>
+          <button type="button" class="setup-opt" data-spirits="true">
+            <strong>开启自然之灵</strong>
+            <span>开局 10 张自然之灵随机二选一</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="setup-group setup-seed-row">
+        <label class="setup-label" for="setup-seed-input">随机种子（留空随机）</label>
+        <input id="setup-seed-input" class="setup-input" type="number" placeholder="例如 2026" />
+      </div>
+
+      <div class="setup-footer">
+        <button type="button" class="tactile-btn btn-ghost" data-close-modal="new-game-modal">取消</button>
+        <button type="button" class="tactile-btn btn-gold" id="btn-confirm-new-game">开始对局 ✦</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Solo Optional Card Replace on End Turn -->
+  <div class="modal-backdrop hidden" id="solo-replace-modal" role="dialog" aria-modal="true" aria-labelledby="solo-replace-title">
+    <div class="modal-sheet modal-solo-replace">
+      <button type="button" class="modal-close" data-close-modal="solo-replace-modal" aria-label="关闭">✕</button>
+      <div class="modal-header">
+        <span class="modal-eyebrow">单人规则 · 回合结束</span>
+        <h2 id="solo-replace-title">是否替换 1 张公共动物牌？</h2>
+        <p class="modal-lead">本回合未拿取动物牌，你可以免费弃置 1 张公共动物牌并补新牌，或直接结束回合。</p>
+      </div>
+      <div class="solo-replace-cards" id="solo-replace-cards"></div>
+      <div class="setup-footer">
+        <button type="button" class="tactile-btn btn-emerald" id="btn-solo-end-no-replace">不换牌，直接结束回合 ✓</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Opponent Full Board Inspector & Mobile Opponents Sheet -->
+  <div class="modal-backdrop hidden" id="opponent-modal" role="dialog" aria-modal="true" aria-labelledby="opponent-modal-title">
+    <div class="modal-sheet modal-opponent">
+      <button type="button" class="modal-close" data-close-modal="opponent-modal" aria-label="关闭">✕</button>
+      <div class="modal-header">
+        <span class="modal-eyebrow" id="opponent-modal-eyebrow">对手态势</span>
+        <h2 id="opponent-modal-title">林溪的版图</h2>
+      </div>
+      <div id="opponent-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Modal: Game Over Detailed Scoring Settlement -->
+  <div class="modal-backdrop hidden" id="gameover-modal" role="dialog" aria-modal="true" aria-labelledby="gameover-title">
+    <div class="modal-sheet modal-gameover">
+      <button type="button" class="modal-close" data-close-modal="gameover-modal" aria-label="关闭">✕</button>
+      <div class="modal-header">
+        <span class="modal-eyebrow" id="gameover-reason">终局结算</span>
+        <h2 id="gameover-title">和弦落幕</h2>
+        <p class="modal-lead" id="gameover-subtitle"></p>
+      </div>
+      <div id="gameover-solo-banner" class="solo-sun-banner hidden"></div>
+      <div class="settlement-table-wrap" id="settlement-table-wrap"></div>
+      <div class="setup-footer">
+        <button type="button" class="tactile-btn btn-wood" data-close-modal="gameover-modal">查看终局棋盘</button>
+        <button type="button" class="tactile-btn btn-danger-wood hidden" id="btn-gameover-leave">退出房间</button>
+        <button type="button" class="tactile-btn btn-gold" id="btn-gameover-new">再来一局 ✦</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Tutorial Hub & Quick Rules Reference -->
+  <div class="modal-backdrop hidden" id="rules-modal" role="dialog" aria-modal="true" aria-labelledby="rules-modal-title">
+    <div class="modal-sheet modal-rules">
+      <button type="button" class="modal-close" data-close-modal="rules-modal" aria-label="关闭">✕</button>
+      <div class="modal-header">
+        <span class="modal-eyebrow">✦ 教学与规则速查</span>
+        <h2 id="rules-modal-title">自然和弦 · 规则速查</h2>
+        <div class="rules-cta-row">
+          <button type="button" class="tactile-btn btn-gold" id="btn-start-interactive-tutorial">▶ 开始 6 步实操互动教程</button>
+          <span class="rules-cta-note">在独立教学棋盘中实操，退出后自动恢复当前对局</span>
+        </div>
+      </div>
+
+      <div class="rules-grid">
+        <div class="rule-card">
+          <h3>一、回合流程（自由穿插）</h3>
+          <ul>
+            <li><strong>必做：</strong>从中央盘拿取 <strong>1 组（3 枚）</strong>圆片，按任意顺序逐枚放入棋盘。</li>
+            <li><strong>可选（每回合最多 1 次）：</strong>拿取 1 张公共动物牌（未完成牌含自然之灵最多 <strong>4 张</strong>；完成整张牌会立即释放槽位）。</li>
+            <li><strong>可选（不限次数）：</strong>拿牌、放地形之前/之间/之后，只要满足栖息地即可随时安置动物方块。</li>
+            <li><strong>结束回合：</strong>3 枚圆片全部放完后，点击「结束回合」。</li>
+          </ul>
+        </div>
+
+        <div class="rule-card">
+          <h3>二、地形叠放规则</h3>
+          <ul class="stack-rules-list">
+            <li><span class="dot dot-all"></span><strong>空格：</strong>任意颜色均可放置。</li>
+            <li><span class="dot dot-gray"></span><strong>山脉（灰）：</strong>可叠在 1 或 2 层灰上，最高 3 层。</li>
+            <li><span class="dot dot-brown"></span><strong>树干（棕）：</strong>可叠在 1 层棕上，最高 2 层。</li>
+            <li><span class="dot dot-green"></span><strong>树冠（绿）：</strong>可放空格，或叠在 1–2 层棕上成 2/3 层大树。</li>
+            <li><span class="dot dot-red"></span><strong>建筑（红）：</strong>可放空格，或叠在单层灰/棕/红上成 2 层建筑。</li>
+            <li><span class="dot dot-blue"></span><strong>水域（蓝）与田野（黄）：</strong>不可叠放，仅能放空格。</li>
+            <li><strong>锁定规则：</strong>已有动物/灵方块的格子彻底锁定，不可再叠地形。</li>
+          </ul>
+        </div>
+
+        <div class="rule-card">
+          <h3>三、景观与水域计分</h3>
+          <ul>
+            <li><strong>树木（顶层绿）：</strong>1/2/3 层分别得 <strong>1 / 3 / 7 分</strong>（裸树干 0 分）。</li>
+            <li><strong>山脉（顶层灰）：</strong>须与至少 1 座其他山相邻才计分；1/2/3 层得 <strong>1 / 3 / 7 分</strong>（孤山 0 分）。</li>
+            <li><strong>田野（黄）：</strong>每片至少 2 格相连的田野得 <strong>5 分</strong>。</li>
+            <li><strong>建筑（2 层红）：</strong>周围相邻至少 <strong>3 种不同顶层颜色</strong>得 <strong>5 分</strong>（单层红 0 分）。</li>
+            <li><strong>A 面河流：</strong>连通水域内任意两格最短路径的最大长度（含两端）：1–6 格得 <strong>0/2/5/8/11/15 分</strong>，超出每格 +4 分。</li>
+            <li><strong>B 面岛屿：</strong>每个相连的非水域区域（含空格）各得 <strong>5 分</strong>。</li>
+          </ul>
+        </div>
+
+        <div class="rule-card">
+          <h3>四、动物、自然之灵与终局</h3>
+          <ul>
+            <li><strong>栖息地匹配：</strong>允许 6 个方向旋转，<strong>不可镜像翻转</strong>；建筑栖息地要求完整 2 层（红在红/棕/灰上）。非目标格可共用，安置后即使周边地形变化方块仍保留。</li>
+            <li><strong>动物计分：</strong>每张动物牌按当前已解锁的<strong>最高格数值</strong>计分（非累加）。</li>
+            <li><strong>自然之灵：</strong>开局二选一，安置绿色方块后按卡面专属规则加分。</li>
+            <li><strong>终局与破平：</strong>回合结束时若空格 <strong>≤ 2</strong> 或布袋不足以补满圆片盘，则本轮为终局轮（所有人打完同等回合）。总分高者胜，同分比<strong>动物方块数</strong>（不含自然之灵）。</li>
+            <li><strong>单人挑战：</strong>3 组圆片与 3 张牌，回合末弃掉未拿的 6 枚圆片重抽；若未拿牌可免费换 1 张公共牌；终局按总分与地图/灵修正评定太阳数。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Fullscreen Forest Boardgame Lobby & Room -->
+  <div class="modal-backdrop is-fullscreen-hub" id="online-modal" role="dialog" aria-modal="true" aria-labelledby="online-modal-title">
+    <div class="modal-sheet modal-online">
+      <button type="button" class="modal-close hidden" id="online-modal-close" data-close-modal="online-modal" aria-label="关闭">✕</button>
+
+      <header class="online-hub-header">
+        <div class="online-hub-left">
+          <a href="/" class="tactile-btn btn-ghost online-btn-44 online-hub-back" id="online-hub-back-link" title="返回平台">
+            <span aria-hidden="true">←</span>
+            <span>返回平台</span>
+          </a>
+          <div class="online-hub-brand">
+            <svg class="online-hub-hex" viewBox="0 0 36 36" aria-hidden="true">
+              <polygon points="18,2 32,10 32,26 18,34 4,26 4,10" fill="#e6be6c" stroke="#f8e3a8" stroke-width="1.4"/>
+              <path d="M18 26 V11 M18 17 C12 14 11 20 18 22 C25 20 24 14 18 17 Z" fill="#17443e" stroke="#17443e" stroke-width="1.2" stroke-linejoin="round"/>
+            </svg>
+            <div class="online-hub-titles">
+              <span class="modal-eyebrow" id="online-modal-eyebrow">✦ 2–4 人森林生态桌游大厅</span>
+              <h2 id="online-modal-title">自然和弦 · HARMONIES</h2>
+            </div>
+          </div>
+        </div>
+        <div class="online-conn-pill" id="online-conn-pill">◌ 连接中…</div>
+      </header>
+
+      <div class="online-alert-banner hidden" id="online-alert-banner" role="alert">
+        <span id="online-alert-text"></span>
+        <button type="button" class="tactile-btn btn-gold btn-sm online-btn-44 hidden" id="btn-online-reconnect">重新连接</button>
+      </div>
+
+      <!-- Lobby View -->
+      <div id="online-lobby-view">
+        <div class="online-lobby-grid">
+          <!-- Left Column: Nickname + Prominent Create Room + Join by Code -->
+          <div class="online-lobby-col online-lobby-main">
+            <div class="online-card online-nick-card">
+              <div class="online-card-title">
+                <span>① 我的桌游昵称</span>
+                <span class="online-card-sub">本地记忆 · 房间展示</span>
+              </div>
+              <div class="online-input-row online-input-inline">
+                <input id="online-nickname-input" class="online-input" type="text" maxlength="16" placeholder="输入昵称（1–16字）" autocomplete="nickname" />
+                <button type="button" class="tactile-btn btn-wood online-btn-44" id="btn-online-save-nick">保存</button>
+              </div>
+            </div>
+
+            <div class="online-card online-create-hero">
+              <div class="online-card-title">
+                <span>② 创建联机房间</span>
+                <span class="online-hero-badge">2–4 人实时联机</span>
+              </div>
+              <div class="online-create-grid">
+                <div class="online-seg-group">
+                  <span class="online-seg-label">地图版面</span>
+                  <div class="online-seg-pills" id="online-create-side">
+                    <button type="button" class="online-seg-btn selected" data-val="A">A · 河流</button>
+                    <button type="button" class="online-seg-btn" data-val="B">B · 岛屿</button>
+                  </div>
+                </div>
+                <div class="online-seg-group">
+                  <span class="online-seg-label">自然之灵</span>
+                  <div class="online-seg-pills" id="online-create-spirits">
+                    <button type="button" class="online-seg-btn selected" data-val="false">关闭</button>
+                    <button type="button" class="online-seg-btn" data-val="true">开启</button>
+                  </div>
+                </div>
+                <div class="online-seg-group">
+                  <span class="online-seg-label">房间可见</span>
+                  <div class="online-seg-pills" id="online-create-private">
+                    <button type="button" class="online-seg-btn selected" data-val="false">公开</button>
+                    <button type="button" class="online-seg-btn" data-val="true">私密</button>
+                  </div>
+                </div>
+              </div>
+              <button type="button" class="tactile-btn btn-gold online-btn-44 online-create-cta" id="btn-online-create">创建房间 ✦</button>
+            </div>
+
+            <div class="online-card online-join-card">
+              <div class="online-card-title">
+                <span>③ 凭 4 位房间码加入</span>
+                <span class="online-card-sub">支持邀请链接直达</span>
+              </div>
+              <div class="online-input-row online-input-inline">
+                <input id="online-join-code-input" class="online-input online-code-input" type="text" maxlength="4" placeholder="例如 ABCD" autocapitalize="characters" autocomplete="off" />
+                <button type="button" class="tactile-btn btn-emerald online-btn-44" id="btn-online-join">加入房间</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Column: Live Public Rooms + Kingfisher Card Art Showcase + Local Play Secondary Entry -->
+          <div class="online-lobby-col online-lobby-side">
+            <div class="online-card online-rooms-card">
+              <div class="online-card-title">
+                <span>④ 实时公开房间 <span class="count-chip" id="online-rooms-count">0</span></span>
+                <button type="button" class="tactile-btn btn-ghost btn-xs online-btn-44" id="btn-online-refresh">↻ 刷新</button>
+              </div>
+              <div class="online-rooms-list" id="online-rooms-list"></div>
+            </div>
+
+            <div class="online-card online-showcase-card" aria-hidden="true">
+              <div class="online-showcase-fan">
+                <img class="showcase-card-img side-left" src="cards/h01.svg" alt="" />
+                <img class="showcase-card-img center-hero" src="cards/h20.svg" alt="翠鸟" />
+                <img class="showcase-card-img side-right" src="cards/h35.svg" alt="" />
+              </div>
+              <div class="online-showcase-copy">
+                <strong>翠鸟栖林 · 筑山引水</strong>
+                <span>创房后可自由添加 AI 陪练或邀请好友同桌，支持 A/B 双面版图与自然之灵扩展。</span>
+              </div>
+            </div>
+
+            <div class="online-card online-secondary-card">
+              <div class="online-card-title">
+                <span>单机练习与新手引导</span>
+                <span class="online-card-sub">本地离线可用</span>
+              </div>
+              <div class="online-secondary-actions">
+                <button type="button" class="tactile-btn btn-emerald online-btn-44 hidden" id="btn-lobby-resume-local">继续单机存档</button>
+                <button type="button" class="tactile-btn btn-wood online-btn-44" id="btn-lobby-new-local">单机新局</button>
+                <button type="button" class="tactile-btn btn-ghost online-btn-44" id="btn-lobby-tutorial">互动教程</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Room View (Waiting / Playing Inspector / Finished) -->
+      <div id="online-room-view" class="hidden">
+        <div class="online-room-grid">
+          <div class="online-room-main">
+            <div class="online-room-banner">
+              <div>
+                <div class="online-room-code-big" id="online-room-code-big">----</div>
+                <div class="online-room-specs" id="online-room-specs">A面 · 河流 · 基础模式</div>
+              </div>
+              <button type="button" class="tactile-btn btn-gold online-btn-44" id="btn-online-copy-invite">📋 复制邀请链接</button>
+            </div>
+
+            <div class="online-copy-fallback hidden" id="online-copy-fallback">
+              <span>当前环境不支持自动剪贴板，请复制下方链接分享好友：</span>
+              <input type="text" class="online-input" id="online-copy-fallback-input" readonly />
+            </div>
+
+            <div class="online-card" style="margin-bottom:0">
+              <div class="online-card-title">
+                <span>玩家席位（2–4 人）</span>
+                <span class="count-chip" id="online-seats-count">1 / 4</span>
+              </div>
+              <div class="online-seats-list" id="online-seats-list"></div>
+
+              <div class="online-room-actions">
+                <button type="button" class="tactile-btn btn-danger-wood online-btn-44" id="btn-online-leave">退出回大厅</button>
+                <div class="online-room-actions-right">
+                  <button type="button" class="tactile-btn btn-wood online-btn-44 hidden" id="btn-online-add-bot">+ 添加 AI</button>
+                  <button type="button" class="tactile-btn btn-gold online-btn-44 hidden" id="btn-online-start">开始对局 ▶</button>
+                  <button type="button" class="tactile-btn btn-emerald online-btn-44 hidden" id="btn-online-back-board">返回棋盘继续</button>
+                  <button type="button" class="tactile-btn btn-gold online-btn-44 hidden" id="btn-online-rematch">回房再来一局 ✦</button>
+                </div>
+              </div>
+              <div class="detail-status-note hidden" id="online-room-wait-hint" style="margin:8px 0 0"></div>
+            </div>
+          </div>
+
+          <div class="online-room-side">
+            <div class="online-card online-room-chat-card" style="margin-bottom:0">
+              <div class="online-card-title">
+                <span>房间聊天</span>
+                <span class="online-card-sub">等待室与对局内实时同步</span>
+              </div>
+              <div class="online-chat-messages" id="online-room-chat-messages"></div>
+              <div class="online-input-row online-input-inline">
+                <input id="online-room-chat-input" class="online-input" type="text" maxlength="200" placeholder="发送聊天消息…" autocomplete="off" />
+                <button type="button" class="tactile-btn btn-emerald online-btn-44" id="btn-online-room-chat-send">发送</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating In-Game Chat Drawer -->
+  <div class="online-chat-drawer hidden" id="online-chat-drawer" role="dialog" aria-label="联机房间聊天">
+    <div class="online-chat-drawer-head">
+      <span class="online-chat-drawer-title" id="online-chat-drawer-title">房间聊天</span>
+      <button type="button" class="tactile-btn btn-ghost btn-xs online-btn-44" id="btn-online-chat-close">收起 ✕</button>
+    </div>
+    <div class="online-chat-messages" id="online-drawer-chat-messages"></div>
+    <div class="online-input-row">
+      <input id="online-drawer-chat-input" class="online-input" type="text" maxlength="200" placeholder="说点什么…" autocomplete="off" />
+      <button type="button" class="tactile-btn btn-emerald online-btn-44" id="btn-online-drawer-chat-send">发送</button>
+    </div>
+  </div>
+
+  <!-- Plain relative scripts so double-clicking index.html works offline with zero server -->
+  <script src="cards.js"></script>
+  <script src="engine.js"></script>
+  <script src="ai.js"></script>
+  <script src="audio.js"></script>
+  <script src="tutorial.js"></script>
+  <script src="online.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

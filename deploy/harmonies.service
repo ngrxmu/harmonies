@@ -1,0 +1,19 @@
+[Unit]
+Description=Harmonies Play Server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/harmonies
+ExecStart=/usr/bin/node /opt/harmonies/server/index.js
+Environment=HOST=127.0.0.1
+Environment=PORT=3027
+# Set SERVE_STATIC=1 if running behind a pure reverse proxy (e.g. Caddy) without Nginx static hosting
+# Environment=SERVE_STATIC=1
+DynamicUser=yes
+NoNewPrivileges=true
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,21 @@
+{
+  "name": "harmonies",
+  "version": "1.0.0",
+  "description": "《自然和弦》(Harmonies) 网页桌游 — 完整规则引擎、战略 AI、交互式教程与 2-4 人 WebSocket 联机服务端",
+  "private": true,
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node server/index.js --static",
+    "start:standalone": "node server/index.js --static",
+    "test": "node tests/test_server.js",
+    "test:match": "node tests/match-check.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.23.2"
+  },
+  "license": "Apache-2.0"
+}

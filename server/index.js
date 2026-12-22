@@ -348,6 +348,7 @@ if (require.main === module) {
   var srv = createServer({
     serveStatic: serveStatic,
     trustProxyAuth: trustProxyAuth,
+    roomManagerOptions: { stateDir: process.env.HARMONIES_STATE_DIR || process.env.STATE_DIRECTORY },
   });
   srv.start().then(function (addr) {
     var base = 'http://' + addr.address + ':' + addr.port;

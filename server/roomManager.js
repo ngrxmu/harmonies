@@ -3,6 +3,7 @@
 var crypto = require('crypto');
 var E = require('../public/engine.js');
 var AI = require('../public/ai.js');
+var { createRoomStore } = require('./roomStore.js');
 
 var DEFAULTS = {
   maxRooms: 100,
@@ -77,6 +78,7 @@ function createRoomManager(userOptions) {
   var opts = Object.assign({}, DEFAULTS, userOptions || {});
   var clients = new Map();
   var rooms = new Map();
+  var store = opts.stateDir ? createRoomStore(opts.stateDir) : null;
   var destroyed = false;
 
   function sendJson(ws, payload) {
@@ -286,6 +288,11 @@ function createRoomManager(userOptions) {
     }
   }
 
+  function publishGame(room) {
+    if (store) store.save(room);
+    broadcastRoom(room);
+  }
+
   function pushLog(room, seat, text, round) {
     room.log.unshift({
       seat: seat,
@@ -302,6 +309,7 @@ function createRoomManager(userOptions) {
     var wasPublicWaiting = !room.private && room.phase === 'waiting';
     clearRoomTimers(room);
     rooms.delete(room.code);
+    if (store) store.remove(room.code);
 
     for (var i = 0; i < room.seats.length; i++) {
       var s = room.seats[i];
@@ -326,13 +334,17 @@ function createRoomManager(userOptions) {
     clearAiTimer(room);
     if (destroyed || !rooms.has(room.code)) return;
     if (isSoloVsBotPlaying(room)) return;
+    if (!room.reclaimAt) {
+      room.reclaimAt = Date.now() + opts.allOfflineReclaimMs;
+      if (store && room.phase === 'playing') store.save(room);
+    }
     room.reclaimTimer = setTimeout(function () {
       room.reclaimTimer = null;
       if (destroyed || !rooms.has(room.code)) return;
       if (allHumansOffline(room)) {
         destroyRoom(room, null);
       }
-    }, opts.allOfflineReclaimMs);
+    }, Math.max(0, room.reclaimAt - Date.now()));
     if (typeof room.reclaimTimer.unref === 'function') {
       room.reclaimTimer.unref();
     }
@@ -355,7 +367,7 @@ function createRoomManager(userOptions) {
       if (room.state && room.state.active_seat === seatIdx) {
         room.turnUndoStack = [];
       }
-      broadcastRoom(room);
+      publishGame(room);
 
       if (room.state && room.state.status === 'active' && room.state.active_seat === seatIdx) {
         scheduleAiStep(room);
@@ -441,7 +453,16 @@ function createRoomManager(userOptions) {
 
     room.aiTimer = setTimeout(function () {
       room.aiTimer = null;
-      runSingleAiStep(room);
+      try {
+        runSingleAiStep(room);
+      } catch (err) {
+        // Never let an asynchronous bot exception take down unrelated rooms.
+        console.error('[harmonies-ai] paused at revision %d', room.rev, err);
+        room.seats.forEach(function (seat) {
+          var client = seat.online && !seat.bot && clients.get(seat.clientId);
+          if (client) sendError(client.ws, 'AI 行动暂停，房间已保留。请刷新页面重试。');
+        });
+      }
     }, opts.aiStepDelayMs);
     if (typeof room.aiTimer.unref === 'function') {
       room.aiTimer.unref();
@@ -457,13 +478,9 @@ function createRoomManager(userOptions) {
     var seatObj = room.seats[activeSeat];
     if (!seatObj || (!seatObj.bot && !seatObj.autoBot)) return;
 
-    var action = AI.chooseAction(room.state, activeSeat);
-    if (!action) return;
-
     var prevRound = room.state.round;
-    var res = E.applyAction(room.state, activeSeat, action);
-    var canonical =
-      res.events && res.events[0] && res.events[0].action ? res.events[0].action : action;
+    var res = AI.playStep(room.state, activeSeat);
+    var canonical = res.action;
 
     room.state = res.state;
     room.rev += 1;
@@ -481,7 +498,7 @@ function createRoomManager(userOptions) {
       clearAiTimer(room);
     }
 
-    broadcastRoom(room);
+    publishGame(room);
 
     if (room.phase === 'playing') {
       var nextSeat = room.seats[room.state.active_seat];
@@ -557,6 +574,7 @@ function createRoomManager(userOptions) {
 
       clearSeatTimer(room, clientId);
       clearReclaimTimer(room);
+      room.reclaimAt = null;
 
       seat.online = true;
       seat.autoBot = false;
@@ -578,6 +596,7 @@ function createRoomManager(userOptions) {
         }
       }
 
+      if (store && room.phase === 'playing') store.save(room);
       sendRoomToSeat(room, seatIdx);
       broadcastRoom(room, seatIdx);
       if (room.phase === 'waiting' && !room.private) {
@@ -588,7 +607,7 @@ function createRoomManager(userOptions) {
         room.phase === 'playing' &&
         room.state &&
         room.state.status === 'active' &&
-        (wasReclaiming || wasAutoBot || (isSoloVsBotPlaying(room) && !room.aiTimer))
+        (wasReclaiming || wasAutoBot || !room.aiTimer)
       ) {
         var activeObj = room.seats[room.state.active_seat];
         if (activeObj && (activeObj.bot || activeObj.autoBot)) {
@@ -864,7 +883,7 @@ function createRoomManager(userOptions) {
       }
     }
 
-    broadcastRoom(room);
+    publishGame(room);
     if (!room.private) {
       broadcastRoomsToLobby();
     }
@@ -960,7 +979,7 @@ function createRoomManager(userOptions) {
       clearAiTimer(room);
     }
 
-    broadcastRoom(room);
+    publishGame(room);
 
     if (room.phase === 'playing') {
       var nextSeat = room.seats[room.state.active_seat];
@@ -1000,7 +1019,7 @@ function createRoomManager(userOptions) {
     room.undoRev = room.rev;
     room.lastActivityAt = Date.now();
 
-    broadcastRoom(room);
+    publishGame(room);
   }
 
   function handleLeave(ws, client) {
@@ -1025,10 +1044,11 @@ function createRoomManager(userOptions) {
     seat.clientId = null;
     room.lastActivityAt = Date.now();
 
-    sendJson(ws, { type: 'LEFT', message: '已退出对局，由 AI 接管座位' });
+    var left = { type: 'LEFT', message: '已退出对局，由 AI 接管座位' };
 
     if (!hasAnyHuman(room)) {
       destroyRoom(room, null);
+      sendJson(ws, left);
       return;
     }
 
@@ -1041,6 +1061,7 @@ function createRoomManager(userOptions) {
 
     if (allHumansOffline(room)) {
       startReclaimTimer(room);
+      sendJson(ws, left);
       return;
     }
 
@@ -1048,7 +1069,8 @@ function createRoomManager(userOptions) {
       room.turnUndoStack = [];
     }
 
-    broadcastRoom(room);
+    publishGame(room);
+    sendJson(ws, left);
 
     if (
       room.phase === 'playing' &&
@@ -1239,6 +1261,54 @@ function createRoomManager(userOptions) {
         clients.delete(clientId);
       }
     });
+  }
+
+  function restorePlayingRoom(saved) {
+    var now = Date.now();
+    var idleLimit = saved.soloVsBot ? opts.soloVsBotIdleRoomMs : opts.idleRoomMs;
+    if ((idleLimit > 0 && now - saved.lastActivityAt >= idleLimit) ||
+        (saved.reclaimAt !== null && saved.reclaimAt <= now)) {
+      store.remove(saved.code);
+      return;
+    }
+    var ids = new Set();
+    var seats = saved.seats.map(function (s) {
+      if (typeof s.bot !== 'boolean' || typeof s.name !== 'string') throw new Error('Invalid seat');
+      if (!s.bot) {
+        if (!isValidClientId(s.clientId) || ids.has(s.clientId) || clients.has(s.clientId)) {
+          throw new Error('Invalid or duplicate seat owner');
+        }
+        ids.add(s.clientId);
+      }
+      return { clientId: s.bot ? null : s.clientId, name: s.name, bot: s.bot, online: false, autoBot: false };
+    });
+    var room = Object.assign(saved, {
+      phase: 'playing',
+      seats: seats,
+      side: saved.state.board_side,
+      spirits: saved.state.nature_spirits,
+      crescendo: saved.state.crescendo,
+      pulse: saved.state.pulse,
+      chat: [],
+      aiTimer: null,
+      reclaimTimer: null,
+      seatTimers: new Map(),
+    });
+    rooms.set(room.code, room);
+    seats.forEach(function (s) {
+      if (!s.bot) {
+        clients.set(s.clientId, {
+          clientId: s.clientId, nickname: s.name, ws: null, roomCode: room.code, lastSeenAt: now,
+        });
+      }
+    });
+    // HELLO reclaims an existing seat. Do not advance AI while nobody is back.
+    startReclaimTimer(room);
+  }
+
+  if (store) {
+    store.restore(restorePlayingRoom);
+    console.log('[room-store] restored %d active rooms', rooms.size);
   }
 
   var idleSweepTimer = null;

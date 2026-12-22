@@ -11,6 +11,8 @@ Environment=PORT=3027
 Environment=SERVE_STATIC=1
 Environment=TRUST_PROXY_AUTH=1
 DynamicUser=yes
+StateDirectory=harmonies
+StateDirectoryMode=0700
 NoNewPrivileges=true
 Restart=on-failure
 RestartSec=3

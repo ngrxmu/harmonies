@@ -227,11 +227,11 @@
     if (!state.pongTimer) {
       state.pongTimer = setTimeout(function () {
         state.pongTimer = null;
-        if (state.ws && state.ws.readyState === 1) {
-          try {
-            state.ws.close();
-          } catch (_e) {}
-        }
+        // A dead connection can linger in CLOSING after a network switch.
+        // Detach it now so a delayed close event cannot affect the new socket.
+        if (!state.ws) return;
+        abandonConnection();
+        scheduleReconnect();
       }, timeoutMs || PONG_TIMEOUT_MS);
     }
   }

@@ -1502,7 +1502,10 @@
       }
     }
     if (baseOk) return true;
-    // Otherwise must be a valid sanctuary stack (completed on this cell or prefix of an owned sanctuary)
+    // Validation describes existing terrain, not permission to build. A player
+    // can have several partial stacks when one of them reaches level four.
+    // Finishing the sanctuary must not invalidate the other, older stacks.
+    // Only matchingIncompleteSanctuaryForStep grants new non-base placements.
     var sancts = player.sanctuaries || [];
     for (var i = 0; i < sancts.length; i++) {
       var sEntry = sancts[i];
@@ -1511,7 +1514,7 @@
       if (sEntry.completed && sEntry.cell === cellIdx && matchesExactStack(stack, sDef.stack)) {
         return true;
       }
-      if (!sEntry.completed && stack.length < 4 && matchesPrefix(stack, sDef.stack)) {
+      if (stack.length < sDef.stack.length && matchesPrefix(stack, sDef.stack)) {
         return true;
       }
     }

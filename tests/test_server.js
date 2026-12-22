@@ -5,8 +5,12 @@ var assert = require('assert');
 var crypto = require('crypto');
 var EventEmitter = require('events');
 var http = require('http');
+var fs = require('fs');
+var os = require('os');
+var path = require('path');
 
 var E = require('../public/engine.js');
+var AI = require('../public/ai.js');
 var { createRoomManager } = require('../server/roomManager.js');
 
 /* =========================================================================
@@ -1292,6 +1296,189 @@ test('15. Waiting host + AI: grace survives a refresh, cancels old timer and exp
     assert.strictEqual(expired.last().code, null);
   } finally {
     rm.destroy();
+  }
+});
+
+test('16. Completing a sanctuary preserves older partial stacks but grants no more special placements', function () {
+  var state = E.newGame(2, 9, { crescendo: true });
+  state = E.applyAction(state, 0, { type: 'take_sanctuary', sanctuary_id: 's08' }).state;
+  state = E.applyAction(state, 0, { type: 'take_tokens', group: 0 }).state;
+  function build(cell, colors) {
+    colors.forEach(function (color) {
+      assert.ok(E.canStackForPlayer(state.players[0], cell, color, 'A'));
+      state.players[0].board[cell].push(state.bag.splice(state.bag.indexOf(color), 1)[0]);
+    });
+  }
+  build(11, ['blue', 'yellow', 'yellow']);
+  build(16, ['blue', 'yellow']);
+  E.updateScores(state);
+  E.validateState(state);
+  assert.ok(E.canStackForPlayer(state.players[0], 16, 'yellow', 'A'));
+  assert.doesNotThrow(function () { AI.chooseAction(state, 0); });
+  var next = E.applyAction(state, 0, { type: 'place_token', color: 'blue', cell: 11 }).state;
+  assert.strictEqual(next.players[0].sanctuaries[0].completed, true);
+  assert.deepStrictEqual(next.players[0].board[16], ['blue', 'yellow']);
+  assert.strictEqual(E.canStackForPlayer(next.players[0], 16, 'yellow', 'A'), false);
+  assert.throws(function () {
+    E.applyAction(next, 0, { type: 'place_token', color: 'yellow', cell: 16 });
+  }, /Illegal action/);
+});
+
+test('17. A bot planning failure falls back safely and a failed step stays confined to one room', async function () {
+  var rm = createRoomManager({ aiStepDelayMs: 5 });
+  var choose = AI.chooseAction;
+  var step = AI.playStep;
+  var warn = console.warn;
+  var error = console.error;
+  var errors = [];
+  try {
+    console.warn = console.error = function (message) { errors.push(message); };
+    AI.chooseAction = function () { throw new Error('simulated planner failure'); };
+    var state = E.newGame(2, 9);
+    var fallback = AI.playStep(state, 0);
+    assert.strictEqual(fallback.action.type, 'take_tokens');
+    assert.strictEqual(state.taken_group, null);
+    E.validateState(fallback.state);
+    AI.chooseAction = choose;
+    var owner = createFakeWs();
+    var guest = createFakeWs();
+    var other = createFakeWs();
+    var guestId = hexId();
+    sendMsg(rm, owner, { type: 'HELLO', clientId: hexId() });
+    sendMsg(rm, guest, { type: 'HELLO', clientId: guestId });
+    sendMsg(rm, other, { type: 'HELLO', clientId: hexId() });
+    sendMsg(rm, other, { type: 'CREATE', private: true });
+    var unaffected = other.last();
+    sendMsg(rm, owner, { type: 'CREATE', private: true });
+    var code = owner.last().code;
+    sendMsg(rm, guest, { type: 'JOIN', code: code });
+    sendMsg(rm, owner, { type: 'START' });
+    var before = guest.last();
+    AI.playStep = function () { throw new Error('simulated engine failure'); };
+    sendMsg(rm, owner, { type: 'LEAVE' });
+    await sleep(25);
+    assert.strictEqual(guest.last().type, 'ERROR');
+    assert.strictEqual(errors.length, 2);
+    assert.strictEqual(rm.getRoomSnapshot(code).rev, before.rev);
+    assert.deepStrictEqual(rm.getRoomSnapshot(code).state, before.state);
+    assert.deepStrictEqual(rm.getRoomSnapshot(unaffected.code).seats, unaffected.seats);
+    AI.playStep = step;
+    rm.handleDisconnect(guest);
+    var back = createFakeWs();
+    sendMsg(rm, back, { type: 'HELLO', clientId: guestId });
+    await sleep(25);
+    assert.strictEqual(back.last().code, code);
+    assert.ok(back.last().rev > before.rev);
+  } finally {
+    AI.chooseAction = choose;
+    AI.playStep = step;
+    console.warn = warn;
+    console.error = error;
+    rm.destroy();
+  }
+});
+
+test('18. Restart restores a private game, same seats, hidden information and turn undo', function () {
+  var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harmonies-test-'));
+  var options = { stateDir: dir };
+  var rm = createRoomManager(options);
+  var idA = hexId(), idB = hexId();
+  function hello(id) {
+    var ws = createFakeWs();
+    ws.proxyAuth = { clientId: id, nickname: '旅人', userId: 'private-user-id' };
+    sendMsg(rm, ws, { type: 'HELLO', clientId: hexId() });
+    return ws;
+  }
+  try {
+    var a = hello(idA), b = hello(idB);
+    sendMsg(rm, a, { type: 'CREATE', private: true, side: 'B', spirits: true, crescendo: true, pulse: true });
+    var code = a.last().code;
+    sendMsg(rm, b, { type: 'JOIN', code: code });
+    assert.strictEqual(fs.readdirSync(dir).length, 0);
+    sendMsg(rm, a, { type: 'START' });
+    var spirit = a.last().state.players[0].spirit_choices[0];
+    sendMsg(rm, a, { type: 'ACTION', rev: 1, action: { type: 'choose_spirit', card_id: spirit } });
+    var previous = a.last();
+    sendMsg(rm, a, { type: 'CHAT', text: 'private-chat' });
+    sendMsg(rm, a, { type: 'ACTION', rev: previous.rev, action: { type: 'take_tokens', group: 0 } });
+    var before = a.last(), beforeB = b.last();
+    assert.strictEqual(before.state.pending_tokens.length, 3);
+    var file = path.join(dir, 'room-' + code + '.json');
+    assert.strictEqual(fs.statSync(file).mode & 0o077, 0);
+    assert.ok(!/private-user-id|private-chat/.test(fs.readFileSync(file, 'utf8')));
+
+    rm.destroy();
+    rm = createRoomManager(options);
+    assert.strictEqual(rm.getPublicRoomCount(), 0);
+    var outsider = hello(hexId());
+    assert.deepStrictEqual(outsider.last().code, null);
+    sendMsg(rm, outsider, { type: 'JOIN', code: code });
+    assert.strictEqual(outsider.last().type, 'ERROR');
+    b = hello(idB);
+    assert.strictEqual(b.last().me, 1);
+    assert.strictEqual(b.last().seats[0].online, false);
+    assert.deepStrictEqual(b.last().state, beforeB.state);
+    a = hello(idA);
+    assert.strictEqual(a.sent[0].code, code);
+    assert.strictEqual(a.last().me, 0);
+    assert.strictEqual(a.last().private, true);
+    assert.deepStrictEqual(a.last().state, before.state);
+    assert.deepStrictEqual(a.last().chat, []);
+    assert.strictEqual(a.last().canUndo, true);
+    sendMsg(rm, a, { type: 'UNDO', rev: before.rev });
+    assert.deepStrictEqual(a.last().state, previous.state);
+    sendMsg(rm, b, { type: 'LEAVE' });
+    rm.destroy();
+    rm = createRoomManager(options);
+    assert.strictEqual(hello(idB).last().code, null);
+    a = hello(idA);
+    assert.deepStrictEqual(a.last().state, previous.state);
+    assert.strictEqual(a.last().seats[1].bot, true);
+    sendMsg(rm, a, { type: 'LEAVE' });
+    assert.deepStrictEqual(fs.readdirSync(dir), []);
+  } finally {
+    rm.destroy();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('19. Restart respects offline expiry while keeping solo games paused and removing expired files', async function () {
+  var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harmonies-test-'));
+  var options = { stateDir: dir, allOfflineReclaimMs: 30, idleCheckIntervalMs: 0 };
+  var rm = createRoomManager(options);
+  try {
+    var a = createFakeWs(), b = createFakeWs(), solo = createFakeWs();
+    var soloId = hexId();
+    sendMsg(rm, solo, { type: 'HELLO', clientId: soloId });
+    sendMsg(rm, solo, { type: 'CREATE', private: true });
+    sendMsg(rm, solo, { type: 'ADD_BOT' });
+    sendMsg(rm, solo, { type: 'START' });
+    var soloCode = solo.last().code;
+    rm.handleDisconnect(solo);
+    sendMsg(rm, a, { type: 'HELLO', clientId: hexId() });
+    sendMsg(rm, b, { type: 'HELLO', clientId: hexId() });
+    sendMsg(rm, a, { type: 'CREATE', private: true });
+    sendMsg(rm, b, { type: 'JOIN', code: a.last().code });
+    sendMsg(rm, a, { type: 'START' });
+    rm.handleDisconnect(a);
+    rm.handleDisconnect(b);
+    rm.destroy();
+    await sleep(50);
+    rm = createRoomManager(options);
+    assert.strictEqual(rm.getRoomCount(), 1);
+    assert.deepStrictEqual(fs.readdirSync(dir), ['room-' + soloCode + '.json']);
+    var back = createFakeWs();
+    sendMsg(rm, back, { type: 'HELLO', clientId: soloId });
+    assert.strictEqual(back.last().code, soloCode);
+    assert.strictEqual(back.last().rev, 1);
+    rm.destroy();
+    await sleep(5);
+    rm = createRoomManager(Object.assign({}, options, { soloVsBotIdleRoomMs: 1 }));
+    assert.strictEqual(rm.getRoomCount(), 0);
+    assert.deepStrictEqual(fs.readdirSync(dir), []);
+  } finally {
+    rm.destroy();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

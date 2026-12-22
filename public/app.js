@@ -928,11 +928,18 @@
 
     var seat = app.state.active_seat;
     var actionRound = app.state.round;
-    var action = AI.chooseAction(app.state, seat);
-    if (!action) return;
-
+    var res;
+    try {
+      res = AI.playStep(app.state, seat);
+    } catch (err) {
+      console.error('[harmonies-ai] paused', err);
+      app.aiStatusBySeat[seat] = 'AI 行动暂停';
+      renderTurnCommandBar();
+      showToast('AI 行动暂停，当前棋盘已保留。');
+      return;
+    }
+    var action = res.action;
     var desc = AI.describeActionZh(action);
-    var res = E.applyAction(app.state, seat, action);
     app.state = res.state;
     app.aiStatusBySeat[seat] = desc;
 

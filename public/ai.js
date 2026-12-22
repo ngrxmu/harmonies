@@ -2296,6 +2296,33 @@
     return legal[0];
   }
 
+  // Planning simulates many candidate moves. If any simulation fails, keep the
+  // original position and try a simple move through the same rules engine.
+  function playStep(state, seat) {
+    function apply(action) {
+      return { action: action, state: E.applyAction(state, seat, action).state };
+    }
+    try {
+      var action = HarmoniesAI.chooseAction(state, seat);
+      if (!action) throw new Error('AI did not choose an action');
+      return apply(action);
+    } catch (err) {
+      console.warn('[harmonies-ai] planning failed, round %d seat %d', state.round, seat, err);
+      var legal = E.legalActions(state, seat);
+      for (var i = 0; i < legal.length; i++) {
+        var move = legal[i];
+        if (move.type !== 'choose_spirit' && move.type !== 'take_tokens' &&
+            move.type !== 'place_token' && move.type !== 'end_turn') continue;
+        try {
+          return apply(move);
+        } catch (_invalidMove) {
+          // Try another move without committing a partial state.
+        }
+      }
+      throw err;
+    }
+  }
+
   function describeActionZh(action) {
     if (!action) return '';
     if (action.type === 'choose_spirit') {
@@ -2335,6 +2362,7 @@
   var HarmoniesAI = {
     AI_NAMES: AI_NAMES,
     chooseAction: chooseAction,
+    playStep: playStep,
     describeActionZh: describeActionZh,
     bestCardHabitatInfo: bestCardHabitatInfo,
   };

@@ -16,7 +16,8 @@
 - 用数字键 1–5 选盘或选片，按 Z 撤销，按 Enter 结束回合。选片后可点击目标格，也可把圆片直接拖到高亮格。
 - 手机底部显示当前比分和可安置手牌数。点比分查看分类得分，点「可安置」查看合法落点。
 - 等待室只剩一名真人时，断线后默认保留 180 秒，可带 AI 恢复。有多名真人时仍保留 45 秒，超时后移除离线席位并按需转交房主。若席位已失效，原房主可按原来的版图、扩展与可见性重建房间，再邀请玩家或添加 AI。
-- 房间状态保存在服务端内存中。服务重启后，原房间及其对局进度无法恢复。
+- 进行中掉线后，用原账号重新打开游戏即可自动回到原座位。匿名玩家请沿用原浏览器。主动退出会永久交给 AI 接管。多人局中，个人离线 60 秒后开始托管，所有人离线后房间保留 3 分钟。单人对 AI 时离线会暂停，空闲 24 小时后回收。
+- 按仓库的 systemd 配置部署时，进行中的对局会自动存档。重启后原玩家可继续未完成的回合并撤销操作。等待室、聊天和已结算的对局不跨重启保留。
 
 ## 目录结构
 
@@ -36,6 +37,7 @@ harmonies/
 │   └── cards/                  # 42 张矢量 SVG 卡牌 (h01.svg – h42.svg)
 ├── server/                     # 联机服务端
 │   ├── index.js                # HTTP (/api/health、可选静态服务) + WebSocket 入口
+│   ├── roomStore.js            # 进行中对局的存档与恢复
 │   └── roomManager.js          # 房间状态机、断线重连、AI 调度与空闲回收
 ├── tests/                      # 自动化测试与完整对局验证
 │   ├── test_tutorial.js        # 教程步骤、安置分值预览与终局提示
@@ -102,7 +104,9 @@ sudo systemctl enable --now harmonies
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-如果使用 Caddy 等纯反向代理部署，可在 `harmonies.service` 中取消注释 `Environment=SERVE_STATIC=1`，将 `/harmonies/*` 直接反代至 `http://127.0.0.1:3027`。
+systemd 通过 `StateDirectory=harmonies` 提供私有目录 `/var/lib/harmonies`。其他部署可设置环境变量 `HARMONIES_STATE_DIR` 指向服务进程独占的可写目录。存档包含完整牌库、玩家标识和回合历史，请放在网站静态目录之外。未设置存档目录时只使用内存。
+
+如果使用 Caddy 等纯反向代理部署，可保留 `Environment=SERVE_STATIC=1`，将 `/harmonies/*` 直接反代至 `http://127.0.0.1:3027`。
 
 ## 致谢与声明
 

@@ -80,122 +80,66 @@
     return state;
   }
 
-  function computeStep(state, hasSavedMatch) {
+  // Derive both the instruction and the permitted actions from the same board.
+  // Undo needs no separate tutorial cursor.
+  function computeStep(state) {
     if (!state) return null;
-    var p0 = state.players[0];
-
-    // Step 6: Completed turn (round >= 2 or p0.turns >= 1)
-    if (p0.turns >= 1) {
-      return {
-        index: 6,
-        total: 6,
-        title: '教程完成！你已掌握《自然和弦》全部核心规则',
-        desc:
-          hasSavedMatch === false
-            ? '随时可点击顶栏「教程」重温或查看规则速查。点击「退出教程」返回大厅开始新局！'
-            : '随时可点击顶栏「教程」重温或查看规则速查。点击「退出教程」立即回到你的正式对局！',
-        spotlight: null,
-        hintCells: [],
-        done: true,
-      };
+    var player = state.players[0];
+    var meerkat = player.cards.find(function (card) { return card.id === 'h26'; });
+    if (player.turns > 0) {
+      var completed = player.board[11][1] === 'green' && player.board[7][0] === 'blue' &&
+        player.board[8][0] === 'yellow' && !!meerkat && meerkat.placed > 0;
+      return { done: completed, practice: true, index: 6, total: 6 };
     }
 
-    // Step 1: Take a token group
+    function step(index, title, desc, spotlight, actions) {
+      return { index: index, total: 6, title: title, desc: desc, spotlight: spotlight, actions: actions };
+    }
     if (state.taken_group === null) {
-      return {
-        index: 1,
-        total: 6,
-        title: '第 1 步：从中央盘拿取一组三枚地形圆片',
-        desc: '点击上方发光的第 1 组圆片盘（含绿树冠、蓝水域、黄田野），将三枚圆片拿到手边。',
-        spotlight: 'group-0',
-        hintCells: [],
-      };
+      return step(1, '拿取第 1 组圆片', '请选择第 1 组，用绿色树冠在第 12 格种树。', 'group-0',
+        [{ type: 'take_tokens', group: 0 }]);
     }
-
-    // Step 2: Stack green onto brown trunk at cell 11
-    if (state.pending_tokens.indexOf('green') !== -1 && p0.board[11].length === 1 && p0.board[11][0] === 'brown') {
-      return {
-        index: 2,
-        total: 6,
-        title: '第 2 步：叠放圆片，种出一棵 2 层树木',
-        desc: '选中「树冠（绿）」，点击棋盘中央棕色树干（格 12，橙金闪烁格）叠放成 2 层大树，立即获得 +3 分！',
-        spotlight: 'cell-11',
-        preferColor: 'green',
-        hintCells: [11],
-      };
+    if (state.pending_tokens.indexOf('green') !== -1) {
+      var tree = step(2, '把树冠叠到树干上', '点第 12 格的棕色树干，种出两层树木，得 3 分。', 'cell-11',
+        [{ type: 'place_token', color: 'green', cell: 11 }]);
+      tree.preferColor = 'green';
+      return tree;
     }
-
-    // Step 3: Place remaining pending tokens
-    if (state.pending_tokens.length > 0) {
-      var hints = [];
-      if (state.pending_tokens.indexOf('blue') !== -1 && p0.board[7].length === 0) hints.push(7);
-      if (state.pending_tokens.indexOf('yellow') !== -1 && p0.board[8].length === 0) hints.push(8);
-      return {
-        index: 3,
-        total: 6,
-        title: '第 3 步：放完剩余 ' + state.pending_tokens.length + ' 枚圆片',
-        desc: '把蓝色水域连成河流（如格 8），把黄色田野紧挨已有黄格拼成 2 格田野（如格 9 立刻 +5 分）！',
-        spotlight: 'pending',
-        hintCells: hints,
-      };
-    }
-
-    // Step 4: Draft h26 animal card from public market
-    var hasAnyCard = p0.cards.length > 0;
-    if (!hasAnyCard && !state.took_card) {
-      return {
-        index: 4,
-        total: 6,
-        title: '第 4 步：拿取 1 张公共动物牌',
-        desc: '点击上方第 1 张「#26 狐獴」放大查看栖息地（黄田野 + 灰山脉*），然后点击弹窗中的「拿取此动物牌」。',
-        spotlight: 'market-h26',
-        hintCells: [],
-      };
-    }
-
-    // Step 5: Settle an animal cube onto matching habitat
-    var placedAnyCube = false;
-    for (var i = 0; i < p0.cards.length; i++) {
-      if (p0.cards[i].placed > 0) {
-        placedAnyCube = true;
-        break;
+    if (state.pending_tokens.length) {
+      var actions = [];
+      var tips = [];
+      if (state.pending_tokens.indexOf('blue') !== -1) {
+        actions.push({ type: 'place_token', color: 'blue', cell: 7 });
+        tips.push('蓝色水域放第 8 格，河流 +2');
       }
-    }
-    var hasPlaceable = false;
-    var readyCardId = null;
-    for (var j = 0; j < p0.cards.length; j++) {
-      var cid = p0.cards[j].id;
-      if (E.animalTargets(p0, cid).length > 0) {
-        hasPlaceable = true;
-        readyCardId = cid;
-        break;
+      if (state.pending_tokens.indexOf('yellow') !== -1) {
+        actions.push({ type: 'place_token', color: 'yellow', cell: 8 });
+        tips.push('黄色田野放第 9 格，田野 +5');
       }
+      return step(3, '放好剩余 ' + actions.length + ' 枚圆片', tips.join('。') + '。', 'pending', actions);
     }
-
-    if (!placedAnyCube && hasPlaceable) {
-      return {
-        index: 5,
-        total: 6,
-        title: '第 5 步：在匹配的栖息地上安置动物方块',
-        desc: '你的棋盘已满足栖息地！点击手牌中绿色发光的卡片（或点「直接安置」），再点击绿色高亮格放上动物方块得分！',
-        spotlight: 'hand-' + readyCardId,
-        hintCells: E.animalTargets(p0, readyCardId),
-      };
+    if (!meerkat) {
+      return step(4, '拿取狐獴', '点第 1 张公共牌「狐獴」，查看田野和山脉组成的栖息地，再拿牌。', 'market-h26',
+        [{ type: 'take_animal', card_id: 'h26' }]);
     }
+    if (!meerkat.placed) {
+      return step(5, '安置狐獴', '选择狐獴的落点，点绿色高亮的第 13 格山脉，得 2 分。', 'hand-h26',
+        [{ type: 'place_animal', card_id: 'h26', cell: 12 }]);
+    }
+    return step(6, '结束回合', '点「结束回合」补齐圆片和动物牌，接着观察林溪的行动。', 'end-turn',
+      [{ type: 'end_turn' }]);
+  }
 
-    // Step 6 (ready to end turn)
-    return {
-      index: 6,
-      total: 6,
-      title: '第 6 步：结束回合，观察补牌与对手行动',
-      desc: '点击「结束回合 ✓」按钮结算本回合；中央盘将自动补齐圆片与动物牌，随后 AI 对手林溪行动。',
-      spotlight: 'end-turn',
-      hintCells: [],
-    };
+  function allowsAction(step, action) {
+    if (!step || step.practice) return true;
+    return step.actions.some(function (expected) {
+      return Object.keys(expected).every(function (key) { return action[key] === expected[key]; });
+    });
   }
 
   root.HarmoniesTutorial = {
     createTutorialState: createTutorialState,
     computeStep: computeStep,
+    allowsAction: allowsAction,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

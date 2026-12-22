@@ -1205,3 +1205,53 @@ body.in-lobby-hub #new-game-modal { z-index: 110; }
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* Keep local play reachable even while the room list is connecting. */
+.join-feedback {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #ffdfa3;
+}
+.join-feedback button { flex: none; }
+#btn-lobby-friends { display: none; }
+.online-nick-card:has(input[readonly]) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-block: 8px;
+}
+.online-nick-card:has(input[readonly]) .online-card-title {
+  margin: 0;
+  flex: none;
+}
+.online-nick-card:has(input[readonly]) .online-card-title > span:first-child { display: none; }
+.online-nick-card:has(input[readonly]) .online-input-row { flex: 1; min-width: 0; }
+.online-nick-card input[readonly] {
+  min-height: 28px;
+  padding: 0;
+  background: none;
+  border: none;
+  box-shadow: none;
+  text-align: right;
+  color: var(--gold);
+  text-overflow: ellipsis;
+}
+@media (max-width: 860px) {
+  .online-lobby-side { display: contents; }
+  .online-secondary-card { order: -1; }
+  .online-secondary-card .online-card-title { display: none; }
+  .online-secondary-actions { gap: 6px; }
+  .online-secondary-actions .tactile-btn { min-width: 0; padding-inline: 4px; font-size: 13px; }
+  #btn-lobby-resume-local { flex-basis: 100%; }
+  #btn-lobby-friends { display: inline-flex; }
+  #btn-lobby-friends[aria-expanded="true"] { outline: 2px solid #fff1bd; }
+  #online-lobby-view:not(.show-create) #online-create-card { display: none; }
+  #btn-online-return-local { display: none; } /* Resume is already first in the mobile lobby. */
+  .online-input { font-size: 16px; }
+  .online-nick-card:has(input[readonly]) .online-card-title { max-width: 65%; overflow-wrap: anywhere; }
+}

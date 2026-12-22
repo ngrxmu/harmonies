@@ -12,6 +12,8 @@
   var FOREGROUND_PROBE_MS = 4000;
   var BASE_RECONNECT_MS = 1000;
   var MAX_RECONNECT_MS = 8000;
+  var HANDSHAKE_TIMEOUT_MS = 8000;
+  var WAITING_KEY = 'harmonies_waiting_v1';
 
   var dom = {};
   var callbacks = {};
@@ -19,12 +21,17 @@
   var state = {
     clientId: '',
     nickname: '',
+    announcedNickname: null,
     platformAuth: null, // { provider, username, nickname } when authenticated via OpenPlayYard
     ws: null,
     connState: 'disconnected', // 'offline_file' | 'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'replaced'
     replaced: false,
     attempt: 0,
     reconnectTimer: null,
+    handshakeTimer: null,
+    roomsReady: false,
+    waitingHint: null,
+    lostSeat: null,
     pingTimer: null,
     pongTimer: null,
     inflightRev: null,
@@ -206,6 +213,7 @@
   }
 
   function sendHello() {
+    state.announcedNickname = state.nickname;
     return sendJson({
       type: 'HELLO',
       clientId: state.clientId,
@@ -235,9 +243,53 @@
     }, PING_INTERVAL_MS);
   }
 
+  // Per-tab recovery hints are never used as proof of room membership. Only
+  // WELCOME and ROOM from the server can restore a seat.
+  function rememberWaitingSeat() {
+    var room = state.room;
+    if (!room || room.phase !== 'waiting' || state.replaced || state.waitingHint) return;
+    state.waitingHint = {
+      code: room.code, host: room.me === room.host,
+      until: room.waitingGraceMs ? Date.now() + room.waitingGraceMs : null,
+      options: {
+        side: room.side, spirits: room.spirits, crescendo: room.crescendo,
+        pulse: room.pulse, private: room.private,
+      },
+    };
+    try { root.sessionStorage.setItem(WAITING_KEY, JSON.stringify(state.waitingHint)); } catch (_e) {}
+  }
+
+  function clearWaitingSeat() {
+    state.waitingHint = null;
+    try { root.sessionStorage.removeItem(WAITING_KEY); } catch (_e) {}
+  }
+
+  function waitingNotice() {
+    var hint = state.waitingHint;
+    if (!hint) return '';
+    var prefix = '正在恢复等待室 ' + hint.code;
+    if (!hint.until) return prefix + '…';
+    if (hint.until <= Date.now()) return prefix + '，席位可能已过期，正在确认…';
+    return prefix + '，席位预计保留至 ' +
+      new Date(hint.until).toLocaleTimeString('zh-CN', { hour12: false }) + '。';
+  }
+
+  function abandonConnection() {
+    clearTimeout(state.handshakeTimer);
+    clearHeartbeatTimers();
+    clearInflight();
+    var ws = state.ws;
+    state.ws = null;
+    if (ws) {
+      try { ws.close(); } catch (_e) {}
+    }
+  }
+
   function scheduleReconnect() {
     if (state.replaced || state.connState === 'offline_file') return;
     if (state.reconnectTimer) return;
+    rememberWaitingSeat();
+    state.roomsReady = false;
     var delay = Math.min(MAX_RECONNECT_MS, BASE_RECONNECT_MS * Math.pow(2, state.attempt));
     state.attempt = Math.min(state.attempt + 1, 10);
     state.connState = 'reconnecting';
@@ -274,6 +326,13 @@
     }
 
     state.ws = ws;
+    clearTimeout(state.handshakeTimer);
+    state.handshakeTimer = setTimeout(function () {
+      if (state.ws !== ws || state.connState === 'connected') return;
+      state.errorText = '连接超时，正在重试…';
+      abandonConnection();
+      scheduleReconnect();
+    }, HANDSHAKE_TIMEOUT_MS);
 
     ws.onopen = function () {
       if (state.ws !== ws) return;
@@ -306,6 +365,7 @@
     ws.onclose = function () {
       if (state.ws !== ws) return;
       state.ws = null;
+      clearTimeout(state.handshakeTimer);
       clearHeartbeatTimers();
       clearInflight();
       if (state.replaced) {
@@ -328,6 +388,7 @@
         break;
 
       case 'WELCOME':
+        clearTimeout(state.handshakeTimer);
         state.attempt = 0;
         state.connState = 'connected';
         state.errorText = '';
@@ -344,6 +405,11 @@
         if (msg.code) {
           state.urlJoinHandled = true;
         } else {
+          if (state.waitingHint) {
+            state.lostSeat = state.waitingHint;
+            if (state.pendingUrlRoom === state.lostSeat.code) state.urlJoinHandled = true;
+            clearWaitingSeat();
+          }
           if (state.room) {
             // Room was gone while disconnected
             var prevCode = state.room.code;
@@ -378,6 +444,7 @@
         break;
 
       case 'ROOMS':
+        state.roomsReady = true;
         state.rooms = Array.isArray(msg.rooms) ? msg.rooms : [];
         renderOnlineUI();
         break;
@@ -400,6 +467,8 @@
         break;
 
       case 'LEFT':
+        clearWaitingSeat();
+        state.roomsReady = false;
         clearInflight();
         state.room = null;
         state.lastRoomCode = null;
@@ -417,6 +486,8 @@
         break;
 
       case 'REPLACED':
+        clearWaitingSeat();
+        clearTimeout(state.handshakeTimer);
         clearInflight();
         clearReconnectTimer();
         clearHeartbeatTimers();
@@ -445,6 +516,8 @@
     var prevPhase = prevRoom ? prevRoom.phase : null;
     var isNewRoom = !prevRoom || prevRoom.code !== room.code;
 
+    if (state.waitingHint) clearWaitingSeat();
+    state.lostSeat = null;
     state.room = room;
     if (dom.modal) dom.modal.dataset.side = room.side;
     if (room.phase === "waiting" && (isNewRoom || prevPhase !== "waiting") && dom.modal) dom.modal.scrollTop = 0;
@@ -540,13 +613,13 @@
       if (callbacks.playError) callbacks.playError();
       return false;
     }
-    if (!state.ws || state.ws.readyState !== 1) {
+    if (!isConnected()) {
       state.errorText = '正在连接联机服务器，请稍候再试…';
       connect();
       renderOnlineUI();
       return false;
     }
-    sendHello();
+    if (!state.platformAuth && state.announcedNickname !== state.nickname) sendHello();
     return true;
   }
 
@@ -584,7 +657,6 @@
 
   function submitJoinRoom(codeOverride) {
     if (callbacks.playClick) callbacks.playClick();
-    if (!requireReadyConnectionAndNickname()) return;
     var rawCode = codeOverride != null ? codeOverride : (dom.joinCodeInput ? dom.joinCodeInput.value : '');
     var code = sanitizeText(rawCode, 8).toUpperCase();
     if (!/^[A-Z0-9]{4}$/.test(code)) {
@@ -594,6 +666,7 @@
       if (callbacks.playError) callbacks.playError();
       return;
     }
+    if (!requireReadyConnectionAndNickname()) return;
     state.errorText = '';
     sendJson({ type: 'JOIN', code: code });
   }
@@ -664,7 +737,7 @@
 
   function sendAction(action) {
     if (!state.room || state.room.phase !== 'playing') return false;
-    if (!state.ws || state.ws.readyState !== 1) {
+    if (!isConnected()) {
       if (callbacks.showToast) callbacks.showToast('网络重连中，请稍候再操作');
       if (callbacks.playError) callbacks.playError();
       return false;
@@ -686,7 +759,7 @@
 
   function sendUndo() {
     if (!state.room || state.room.phase !== 'playing' || !state.room.canUndo) return false;
-    if (!state.ws || state.ws.readyState !== 1) {
+    if (!isConnected()) {
       if (callbacks.showToast) callbacks.showToast('网络重连中，暂无法撤销');
       return false;
     }
@@ -724,6 +797,7 @@
       sendJson({ type: 'LEAVE' });
     } else {
       // Disconnected: locally exit back to lobby
+      clearWaitingSeat();
       state.room = null;
       state.lastRoomCode = null;
       state.seenChatCount = 0;
@@ -795,7 +869,13 @@
     }
   }
 
+  function isConnected() {
+    return state.connState === 'connected' && !!state.ws && state.ws.readyState === 1;
+  }
+
   function reconnectManual() {
+    if (isConnected()) return;
+    abandonConnection();
     if (callbacks.playClick) callbacks.playClick();
     state.replaced = false;
     state.attempt = 0;
@@ -856,7 +936,7 @@
       case 'connecting':
         return { text: '◌ 连接中…', cls: 'reconnecting' };
       case 'reconnecting':
-        return { text: '◌ 断线重连中…', cls: 'reconnecting' };
+        return { text: '◌ 暂时离线 · 重连中', cls: 'reconnecting' };
       case 'replaced':
         return { text: '⚠ 已在别处登录', cls: 'disconnected' };
       case 'offline_file':
@@ -957,14 +1037,20 @@
 
     // 4. Alert / Error / Replaced Banner
     if (dom.alertBanner && dom.alertText) {
+      var retry = !isConnected() && state.connState !== 'offline_file';
+      var lost = state.lostSeat;
       var bannerText = state.replaced
         ? '你的账号已在另一标签页或设备登录，当前连接已停止自动重连。'
-        : state.errorText;
+        : waitingNotice() || state.errorText;
+      if (!bannerText && lost) {
+        bannerText = '等待室 ' + lost.code + ' 的席位已失效，房间可能已关闭。' +
+          (lost.host ? '可沿用原地图、扩展和公开设置，重新邀请玩家或添加 AI。' : '请向房主确认房间码。');
+      }
+      if (!bannerText && retry && state.attempt) bannerText = '暂时离线，正在自动重连。';
       dom.alertBanner.classList.toggle('hidden', !bannerText);
       dom.alertText.textContent = bannerText || '';
-      if (dom.btnReconnectManual) {
-        dom.btnReconnectManual.classList.toggle('hidden', !state.replaced);
-      }
+      dom.btnReconnectManual.classList.toggle('hidden', !retry);
+      dom.btnRecreate.classList.toggle('hidden', !(lost && lost.host && isConnected()));
     }
 
     // 5. Switch Lobby vs Room view inside #online-modal
@@ -992,6 +1078,12 @@
 
   function renderLobbyView() {
     var synced = Boolean(state.platformAuth && state.platformAuth.nickname);
+    var connected = isConnected();
+    dom.btnCreateRoom.disabled = dom.btnJoinRoom.disabled = dom.btnRefreshRooms.disabled = !connected;
+    var message = state.errorText || (connected ? '' : connLabelInfo().text);
+    dom.joinFeedback.classList.toggle('hidden', !message);
+    dom.joinMessage.textContent = message;
+    dom.btnJoinRetry.classList.toggle('hidden', connected || state.connState === 'offline_file');
     if (dom.nicknameInput) {
       dom.nicknameInput.readOnly = synced;
       if (synced || document.activeElement !== dom.nicknameInput) {
@@ -1072,16 +1164,18 @@
 
     // Public rooms list
     if (dom.roomsCountChip) {
-      dom.roomsCountChip.textContent = String(state.rooms.length);
+      dom.roomsCountChip.textContent = state.roomsReady && connected ? String(state.rooms.length) : '…';
     }
     if (dom.roomsList) {
       dom.roomsList.innerHTML = '';
-      if (state.rooms.length === 0) {
+      if (!state.roomsReady || !connected || state.rooms.length === 0) {
         var empty = document.createElement('div');
         empty.className = 'online-empty-note';
         empty.textContent =
           state.connState === 'offline_file'
             ? '离线文件模式不可用；请通过 HTTP/HTTPS 访问以启用联机大厅'
+            : !connected ? connLabelInfo().text + '，连接后显示公开房间。'
+            : !state.roomsReady ? '正在获取公开房间…'
             : '暂无公开等待房间，你可以创建房间或输入 4 位房间码加入！';
         dom.roomsList.appendChild(empty);
         return;
@@ -1269,6 +1363,7 @@
           kickBtn.type = 'button';
           kickBtn.className = 'tactile-btn btn-danger-wood btn-xs online-btn-44';
           kickBtn.textContent = '踢出';
+          kickBtn.disabled = !isConnected();
           (function (realSeat) {
             kickBtn.addEventListener('click', function () {
               if (callbacks.playClick) callbacks.playClick();
@@ -1289,11 +1384,11 @@
     // Room Action Controls
     if (dom.btnAddBot) {
       dom.btnAddBot.classList.toggle('hidden', !(isHost && isWaiting));
-      dom.btnAddBot.disabled = seats.length >= 4;
+      dom.btnAddBot.disabled = !isConnected() || seats.length >= 4;
     }
     if (dom.btnStartGame) {
       dom.btnStartGame.classList.toggle('hidden', !(isHost && isWaiting));
-      dom.btnStartGame.disabled = seats.length < 2;
+      dom.btnStartGame.disabled = !isConnected() || seats.length < 2;
     }
     if (dom.btnBackToBoard) {
       dom.btnBackToBoard.classList.toggle('hidden', !isPlaying);
@@ -1306,6 +1401,9 @@
         dom.roomWaitHint.classList.remove('hidden');
         dom.roomWaitHint.textContent =
           seats.length < 2 ? '等待更多玩家加入（至少 2 人）…' : '等待房主点击「开始对局」…';
+      } else if (isWaiting && room.waitingGraceMs) {
+        dom.roomWaitHint.classList.remove('hidden');
+        dom.roomWaitHint.textContent = '断线后保留席位 ' + Math.ceil(room.waitingGraceMs / 1000) + ' 秒，可刷新重连。';
       } else if (isFinished && !isHost) {
         dom.roomWaitHint.classList.remove('hidden');
         dom.roomWaitHint.textContent = '对局已结算，等待房主决定是否回房再来一局…';
@@ -1344,6 +1442,11 @@
     dom.alertBanner = $('online-alert-banner');
     dom.alertText = $('online-alert-text');
     dom.btnReconnectManual = $('btn-online-reconnect');
+    dom.btnRecreate = $('btn-online-recreate');
+    dom.joinFeedback = $('join-feedback');
+    dom.joinMessage = $('join-message');
+    dom.btnJoinRetry = $('btn-join-retry');
+    dom.btnFriends = $('btn-lobby-friends');
 
     dom.lobbyView = $('online-lobby-view');
     dom.nicknameInput = $('online-nickname-input');
@@ -1398,6 +1501,18 @@
     if (dom.btnReconnectManual) {
       dom.btnReconnectManual.addEventListener('click', reconnectManual);
     }
+    dom.btnJoinRetry.addEventListener('click', reconnectManual);
+    dom.btnRecreate.addEventListener('click', function () {
+      if (!state.lostSeat || !state.lostSeat.host || !isConnected()) return;
+      state.createDraft = Object.assign({}, state.lostSeat.options);
+      renderLobbyView();
+      submitCreateRoom();
+    });
+    dom.btnFriends.addEventListener('click', function () {
+      var expanded = dom.lobbyView.classList.toggle('show-create');
+      dom.btnFriends.setAttribute('aria-expanded', String(expanded));
+      if (expanded && !state.nickname) dom.nicknameInput.focus();
+    });
     if (dom.btnSaveNickname) {
       dom.btnSaveNickname.addEventListener('click', submitSaveNickname);
     }
@@ -1626,6 +1741,11 @@
       }
     }
 
+    root.addEventListener('pagehide', rememberWaitingSeat);
+    root.addEventListener('pageshow', function (ev) {
+      if (ev.persisted && isConnected()) sendHello();
+    });
+
     // Foreground visibility probe & network restore
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState !== 'visible') return;
@@ -1681,6 +1801,12 @@
     state.clientId = getOrCreateClientId();
     state.nickname = loadNickname();
     state.pendingUrlRoom = parseUrlRoomCode();
+    try {
+      var hint = JSON.parse(root.sessionStorage.getItem(WAITING_KEY));
+      if (hint && /^[A-Z]{4}$/.test(hint.code) && hint.options && /^[ABCD]$/.test(hint.options.side)) {
+        state.waitingHint = hint;
+      }
+    } catch (_e) {}
 
     cacheDom();
     bindEvents();

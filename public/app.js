@@ -76,7 +76,7 @@
     turnUndoStack: [],
     log: [],
     selectedColor: null,
-    draggingColor: null,
+    cancelDrag: null,
     placingAnimalCardId: null,
     hoveredCardId: null,
     hoveredCell: null,
@@ -92,6 +92,7 @@
     onlineSeats: null,
     onlineCanUndo: false,
     onlineLastRev: null,
+    pendingPlacement: null,
     onlineLogOrder: null,
     singlePlayerBackup: null,
   };
@@ -578,6 +579,9 @@
 
   function showToast(msg) {
     if (!dom.toastStack) return;
+    if (dom.toastStack.lastElementChild && dom.toastStack.lastElementChild.textContent === msg) {
+      dom.toastStack.lastElementChild.remove();
+    }
     var item = document.createElement('div');
     item.className = 'toast-item';
     item.textContent = msg;
@@ -602,6 +606,7 @@
         version: 1,
         state: app.state,
         turnUndoStack: app.turnUndoStack,
+        selectedColor: app.selectedColor,
         log: app.log.slice(0, 40),
         savedAt: Date.now(),
       };
@@ -671,8 +676,16 @@
     if (!app.state || app.state.status !== 'active' || app.state.active_seat !== 0) {
       return false;
     }
+    if (app.inTutorial) {
+      var step = TUT.computeStep(app.state);
+      if (!TUT.allowsAction(step, action)) {
+        showToast(step.desc);
+        return false;
+      }
+    }
     if (app.onlineMode) {
       if (root.HarmoniesOnline && root.HarmoniesOnline.sendAction(action)) {
+        app.pendingPlacement = fxInfo && fxInfo.selectTarget ? action.card_id : null;
         if (fxInfo && fxInfo.closeModal) {
           closeModal(fxInfo.closeModal);
         }
@@ -698,7 +711,10 @@
       app.placingAnimalCardId = null;
       app.selectedColor = null;
     } else {
-      app.turnUndoStack.push({ state: prevState, log: prevLog });
+      app.turnUndoStack.push({
+        state: prevState, log: prevLog,
+        selectedColor: action.type === 'place_token' ? action.color : app.selectedColor,
+      });
     }
 
     app.state = res.state;
@@ -750,7 +766,9 @@
       SFX.playCardFlip();
       pushLog(0, (cardDef.whisper ? '拿取低语牌「' : '拿取动物牌「') + cardDef.name + '」', actionRound);
       var readyNow = E.animalTargets(app.state.players[0], action.card_id, null, matchOptsForState(app.state)).length;
-      if (readyNow > 0) {
+      if (readyNow > 0 && fxInfo && fxInfo.selectTarget) {
+        app.placingAnimalCardId = action.card_id;
+      } else if (readyNow > 0) {
         showToast('已拿取「' + cardDef.name + '」— 棋盘已有 ' + readyNow + ' 处栖息地可立即安置！');
       } else {
         showToast('已拿取「' + cardDef.name + '」');
@@ -804,6 +822,11 @@
       }
     } else if (action.type === 'end_turn') {
       SFX.playEndTurn();
+      if (app.inTutorial && prevState.players[0].turns === 0 && TUT.computeStep(app.state).done) {
+        showToast('首回合 ' + nextBreakdown.total + ' 分 · 树木 ' + nextBreakdown.trees +
+          '、河流 ' + nextBreakdown.water + '、田野 ' + nextBreakdown.fields +
+          '、狐獴 ' + nextBreakdown.animals + '。接下来可自由练习。');
+      }
       pushLog(
         0,
         action.discard_card
@@ -828,7 +851,24 @@
     if (fxInfo && fxInfo.closeModal) {
       closeModal(fxInfo.closeModal);
     }
+    if (action.type === 'take_tokens' || (fxInfo && fxInfo.selectTarget)) revealBoard();
+    if (app.inTutorial && narrowTable() && action.type === 'place_token' && TUT.computeStep(app.state).index === 4) {
+      var market = dom.marketCardsRow.getBoundingClientRect();
+      if (market.top < 0) dom.marketCardsRow.scrollIntoView({ block: 'center' });
+    }
+    if (action.type === 'end_turn' && app.state.status === 'active') revealSupply();
     return true;
+  }
+
+  function returnedToken(before, after) {
+    if (after.length !== before.length + 1) return null;
+    var remaining = after.slice();
+    for (var i = 0; i < before.length; i++) {
+      var index = remaining.indexOf(before[i]);
+      if (index === -1) return null;
+      remaining.splice(index, 1);
+    }
+    return remaining[0];
   }
 
   function undoHumanTurnStep() {
@@ -841,6 +881,8 @@
     if (app.turnUndoStack.length === 0) return;
     if (!app.state || app.state.active_seat !== 0 || app.state.status !== 'active') return;
     var snap = app.turnUndoStack.pop();
+    var beforeUndo = app.state.pending_tokens;
+    dom.boardFxLayer.replaceChildren();
     if (snap && snap.state && snap.state.schema_version) {
       app.state = snap.state;
       if (Array.isArray(snap.log)) {
@@ -851,6 +893,8 @@
     }
     app.placingAnimalCardId = null;
     app.lastAnimated = null;
+    // Older saves only contain the board and log.
+    app.selectedColor = snap.selectedColor || returnedToken(beforeUndo, app.state.pending_tokens) || app.selectedColor;
     SFX.playUndo();
     syncSelectedColor();
     saveMatchToStorage();
@@ -995,6 +1039,7 @@
     saveMatchToStorage();
     closeAllModals();
     renderAll();
+    revealSupply();
     maybeOpenSpiritModal();
   }
 
@@ -1008,6 +1053,7 @@
       app.savedMatchBackup = {
         state: E.cloneState(app.state),
         turnUndoStack: E.cloneState(app.turnUndoStack),
+        selectedColor: app.selectedColor,
         log: app.log.slice(),
       };
     }
@@ -1023,7 +1069,7 @@
     closeAllModals();
     syncSelectedColor();
     renderAll();
-    showToast('已进入 6 步实操教程，跟着金色提示操作即可');
+    revealSupply();
   }
 
   function exitInteractiveTutorial() {
@@ -1035,6 +1081,7 @@
       app.state = app.savedMatchBackup.state;
       app.turnUndoStack = app.savedMatchBackup.turnUndoStack;
       app.log = app.savedMatchBackup.log;
+      app.selectedColor = app.savedMatchBackup.selectedColor;
       app.savedMatchBackup = null;
       showToast('已恢复你的正式对局');
     } else {
@@ -1086,6 +1133,19 @@
         ? st.deck.length
         : 0;
     dom.roundPill.textContent = '第 ' + st.round + ' 轮';
+    var score = '我 ' + st.players[0].score;
+    if (st.players.length > 1) {
+      var leader = 1;
+      for (var seat = 2; seat < st.players.length; seat++) {
+        if (st.players[seat].score > st.players[leader].score) leader = seat;
+      }
+      var name = Array.from(seatDisplayName(leader));
+      score += ' · ' + name.slice(0, 4).join('') + (name.length > 4 ? '…' : '') + ' ' + st.players[leader].score;
+    }
+    [$('live-score'), $('mobile-live-score')].forEach(function (btn) {
+      btn.textContent = score;
+      btn.setAttribute('aria-label', score + '，查看我的得分细分');
+    });
     dom.sidePill.textContent = sideMeta(st.board_side).name;
     dom.bagPill.textContent = '袋 ' + bagLen;
     dom.deckPill.textContent = '牌 ' + deckLen;
@@ -1124,12 +1184,9 @@
   }
 
   function renderTutorialBanner() {
-    if (!app.inTutorial) {
-      dom.tutorialBanner.classList.add('hidden');
-      return;
-    }
-    var step = TUT.computeStep(app.state, Boolean(app.savedMatchBackup));
-    if (!step) {
+    var step = app.inTutorial && TUT.computeStep(app.state);
+    $('btn-exit-practice').classList.toggle('hidden', !(step && step.practice));
+    if (!step || step.practice) {
       dom.tutorialBanner.classList.add('hidden');
       return;
     }
@@ -1152,7 +1209,7 @@
           ? '单人模式：选 1 组（其余 6 枚回合末弃置）'
           : '已拿取本回合地形'
         : canTakeGroup
-        ? '点击任意圆片盘拿取 3 枚地形'
+        ? (tutStep && !tutStep.practice ? '请选择第 1 组圆片' : '点击任意圆片盘拿取 3 枚地形')
         : st.taken_group !== null
         ? '已拿取第 ' + (st.taken_group + 1) + ' 组圆片'
         : '等待对手行动';
@@ -1169,13 +1226,15 @@
       var btn = document.createElement('button');
       btn.type = 'button';
       var isEmpty = group.length === 0;
-      var selectable = canTakeGroup && !isEmpty;
+      var selectable = canTakeGroup && !isEmpty &&
+        TUT.allowsAction(tutStep, { type: 'take_tokens', group: g });
       btn.className =
         'token-coaster' +
         (isEmpty ? ' taken' : '') +
         (selectable ? ' selectable' : ' disabled') +
         (tutStep && tutStep.spotlight === 'group-' + g ? ' tutorial-spotlight' : '');
-      btn.disabled = !selectable;
+      btn.disabled = !canTakeGroup || isEmpty;
+      if (!selectable) btn.setAttribute('aria-disabled', 'true');
       btn.title = isEmpty
         ? '本组圆片已被拿取'
         : '第 ' +
@@ -1227,7 +1286,9 @@
     dom.marketCardsRow.className =
       'market-cards-row' + (st.player_count === 1 ? ' solo-market' : '');
 
-    if (st.took_card && isHumanTurn) {
+    if (tutStep && !tutStep.practice && !st.took_card) {
+      dom.marketSupplyHint.textContent = tutStep.index === 4 ? '选择第 1 张「狐獴」' : '放完圆片后拿取狐獴';
+    } else if (st.took_card && isHumanTurn) {
       dom.marketSupplyHint.textContent = '本回合已拿取 1 张牌（仍可点击放大查看）';
     } else if (E.incompleteCount(p0) >= 4) {
       dom.marketSupplyHint.textContent = '手牌已满 4 张（完成 1 张后释放槽位）';
@@ -1239,12 +1300,14 @@
     for (var i = 0; i < st.market.length; i++) {
       var cardId = st.market[i];
       var def = E.CARDS[cardId];
+      var canTakeCard = canDraft && TUT.allowsAction(tutStep, { type: 'take_animal', card_id: cardId });
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.className =
         'card-tile' +
-        (canDraft ? ' can-take' : '') +
+        (canTakeCard ? ' can-take' : '') +
         (tutStep && tutStep.spotlight === 'market-' + cardId ? ' tutorial-spotlight' : '');
+      btn.dataset.cardId = cardId;
       btn.title = def.code + ' ' + def.name + ' — 点击放大查看';
 
       var img = document.createElement('img');
@@ -1252,7 +1315,19 @@
       img.alt = def.code + ' ' + def.name;
       btn.appendChild(img);
 
-      if (canDraft) {
+      var diagram = buildHabitatMiniDiagramSvg(def);
+      if (diagram) {
+        var summary = document.createElement('span');
+        summary.className = 'market-pattern';
+        summary.setAttribute('aria-hidden', 'true');
+        summary.appendChild(diagram);
+        var points = document.createElement('b');
+        points.textContent = def.whisper ? '2/5' : '+' + def.points[0];
+        summary.appendChild(points);
+        btn.appendChild(summary);
+        btn.title += def.whisper ? ' · 独居 2 分，共栖 5 分' : ' · 首次安置 ' + def.points[0] + ' 分';
+      }
+      if (canTakeCard) {
         var readyCount = E.animalTargets(p0, cardId, null, matchOptsForState(st)).length;
         var pill = document.createElement('span');
         pill.className = 'card-badge-pill ' + (readyCount > 0 ? 'badge-place' : 'badge-take');
@@ -1329,7 +1404,149 @@
     }
   }
 
+  function narrowTable() {
+    return root.matchMedia('(max-width: 860px)').matches;
+  }
+
+  function revealBoard() {
+    if (!narrowTable()) return;
+    var board = dom.playerBoardSvg.getBoundingClientRect();
+    var top = Math.max(0, document.querySelector('.top-bar').getBoundingClientRect().bottom);
+    var bottom = $('turn-command-bar').getBoundingClientRect().top;
+    if (board.bottom > bottom || board.top < top) {
+      root.scrollBy(0, board.top - top - Math.max(0, (bottom - top - board.height) / 2));
+    }
+  }
+
+  function revealSupply() {
+    if (narrowTable()) root.scrollTo(0, 0);
+  }
+
+  function stackTip(color, side) {
+    switch (color) {
+      case 'blue':
+        return side === 'B' ? '放在空格，用水域分割岛屿' :
+          side === 'D' ? '放在空格，连成河流并灌溉相邻干旱格' : '放在空格，连成更长的河流';
+      case 'green':
+        return '放在空格或 1–2 层树干上，树木 ' + (side === 'D' ? '1/4/9 分，干旱格 0 分' : '1/3/7 分');
+      case 'yellow':
+        return '放在空格，至少 2 格相连' + (side === 'D' ? '，灌溉后每组 6 分' : '，每组 5 分');
+      case 'red':
+        return '放在空格或单层灰、棕、红上，' + (side === 'C' ? '邻 4 色得 8 分' : '邻 3 色得 5 分');
+      default:
+        return E.COLOR_META[color].stackTip;
+    }
+  }
+
+  function readyCards() {
+    var st = app.state;
+    var player = st.players[0];
+    var opts = matchOptsForState(st);
+    return player.cards.filter(function (card) {
+      return !E.isCardComplete(card) && (E.animalTargets(player, card.id, null, opts).length > 0 ||
+        (st.crescendo && E.sanctuaryAnimalTargets(player, card.id).length > 0));
+    });
+  }
+
+  function showReadyCards() {
+    var cards = readyCards();
+    if (cards.length === 1) {
+      openCardDetailModal(cards[0].id, 'hand');
+      return;
+    }
+    var list = $('ready-list');
+    list.replaceChildren();
+    cards.forEach(function (card) {
+      var button = document.createElement('button');
+      button.className = 'tactile-btn btn-emerald';
+      button.textContent = E.CARDS[card.id].name;
+      button.addEventListener('click', function () {
+        closeModal('ready-modal');
+        openCardDetailModal(card.id, 'hand');
+      });
+      list.appendChild(button);
+    });
+    openModal('ready-modal');
+  }
+
+  // Pointer capture keeps the drag alive over SVG discs, labels and gaps.
+  // A tap still uses the button's normal click path.
+  function bindTokenDrag(button, color) {
+    var start = null;
+    var ghost = null;
+    var hover = null;
+    var dragged = false;
+
+    function targetAt(ev) {
+      var el = document.elementFromPoint(ev.clientX, ev.clientY);
+      return el && el.closest('#player-board-svg .hex-cell.legal-token');
+    }
+
+    function clear() {
+      if (hover) hover.classList.remove('drag-over');
+      if (ghost) ghost.remove();
+      start = ghost = hover = app.cancelDrag = null;
+      button.classList.remove('is-dragging');
+    }
+
+    button.addEventListener('pointerdown', function (ev) {
+      if (ev.button !== 0 || !ev.isPrimary || button.disabled) return;
+      if (app.cancelDrag) app.cancelDrag();
+      dragged = false;
+      start = ev;
+      button.setPointerCapture(ev.pointerId);
+      app.cancelDrag = clear;
+    });
+    button.addEventListener('pointermove', function (ev) {
+      if (!start || start.pointerId !== ev.pointerId) return;
+      if (!dragged) {
+        if (Math.hypot(ev.clientX - start.clientX, ev.clientY - start.clientY) < 6) return;
+        dragged = true;
+        app.selectedColor = color;
+        dom.pendingDock.querySelectorAll('.pending-token-btn').forEach(function (token) {
+          var selected = token.dataset.color === color;
+          token.classList.toggle('active', selected);
+          token.setAttribute('aria-pressed', String(selected));
+        });
+        dom.stackTipLine.textContent = E.COLOR_META[color].name + '叠放规则：' + stackTip(color, app.state.board_side);
+        dom.turnGuideText.textContent = '把' + E.COLOR_META[color].name + '拖到金色高亮格，松开放置。';
+        renderPlayerBoard();
+        ghost = makeMiniDiscSvg(color);
+        ghost.classList.add('drag-disc');
+        document.body.appendChild(ghost);
+        button.classList.add('is-dragging');
+      }
+      ghost.style.transform = 'translate(' + ev.clientX + 'px,' + ev.clientY + 'px)';
+      if (hover) hover.classList.remove('drag-over');
+      hover = targetAt(ev);
+      if (hover) hover.classList.add('drag-over');
+    });
+    button.addEventListener('pointerup', function (ev) {
+      if (!start || start.pointerId !== ev.pointerId) return;
+      var target = dragged && targetAt(ev);
+      clear();
+      if (target) onBoardHexClicked(Number(target.dataset.cell));
+      else if (dragged) renderTurnCommandBar();
+    });
+    button.addEventListener('lostpointercapture', function (ev) {
+      if (!start || start.pointerId !== ev.pointerId) return;
+      clear();
+      if (dragged) renderTurnCommandBar();
+    });
+    button.addEventListener('click', function (ev) {
+      if (dragged && ev.detail) return;
+      SFX.playClick();
+      app.placingAnimalCardId = null;
+      app.selectedColor = color;
+      saveMatchToStorage();
+      renderTurnCommandBar();
+      renderPlayerBoard();
+      renderHandAndArchive();
+    });
+  }
+
   function renderTurnCommandBar() {
+    if (app.cancelDrag) app.cancelDrag();
     var st = app.state;
     var p0 = st.players[0];
     var isHuman = st.status === 'active' && st.active_seat === 0;
@@ -1360,23 +1577,14 @@
     } else if (p0.spirit_choices.length > 0) {
       dom.turnGuideText.textContent = '开局阶段：请先从 2 张自然之灵中选择 1 张。';
     } else if (app.placingAnimalCardId) {
-      var aDef = E.CARDS[app.placingAnimalCardId];
-      dom.turnGuideText.textContent =
-        '安置动物模式：点击棋盘上绿色发光的六角格，放置「' + aDef.name + '」方块！';
+      dom.turnGuideText.textContent = '点绿色高亮格安置「' + E.CARDS[app.placingAnimalCardId].name + '」';
+    } else if (tutStep && !tutStep.practice) {
+      dom.turnGuideText.textContent = tutStep.index === 5 ? '点「可安置」选择狐獴，安置到第 13 格。' : tutStep.desc;
     } else if (st.taken_group === null) {
-      dom.turnGuideText.textContent =
-        '你的回合：请先从上方中央盘拿取一组三枚圆片（也可先拿牌或安置已有动物）。';
+      dom.turnGuideText.textContent = '选一组圆片，也可以先拿牌或安置动物。';
     } else if (st.pending_tokens.length > 0) {
-      var colName = app.selectedColor ? E.COLOR_META[app.selectedColor].name : '';
-      dom.turnGuideText.textContent =
-        '还剩 ' +
-        st.pending_tokens.length +
-        ' 枚圆片待放：已选「' +
-        colName +
-        '」，点击金色高亮六角格放置。';
-    } else {
-      dom.turnGuideText.textContent =
-        '三枚圆片已全部放完！可继续拿牌 / 安置动物，或点击「结束回合 ✓」。';
+      dom.turnGuideText.textContent = '已选' + E.COLOR_META[app.selectedColor].name +
+        '，点金色格放置 · 还剩 ' + st.pending_tokens.length + ' 枚';
     }
 
     // Pending tokens dock
@@ -1397,13 +1605,13 @@
         var color = seenOrder[k];
         var pBtn = document.createElement('button');
         pBtn.type = 'button';
-        pBtn.draggable = true;
+        pBtn.disabled = !!(tutStep && tutStep.preferColor && tutStep.preferColor !== color);
         pBtn.setAttribute('data-color', color);
         var isActive = !app.placingAnimalCardId && app.selectedColor === color;
         pBtn.className =
           'pending-token-btn' +
           (isActive ? ' active' : '') +
-          (tutStep && tutStep.spotlight === 'pending' && k === 0 ? ' tutorial-spotlight' : '');
+          (tutStep && tutStep.spotlight === 'pending' && isActive ? ' tutorial-spotlight' : '');
         pBtn.title =
           E.COLOR_META[color].name +
           '：点击或拖拽到金色高亮六角格放置（快捷键 ' +
@@ -1414,50 +1622,8 @@
         txt.textContent =
           E.COLOR_META[color].name + (counts[color] > 1 ? ' ×' + counts[color] : '');
         pBtn.appendChild(txt);
-        (function (chosenColor, btnEl) {
-          btnEl.addEventListener('click', function () {
-            SFX.playClick();
-            app.placingAnimalCardId = null;
-            app.selectedColor = chosenColor;
-            renderTurnCommandBar();
-            renderPlayerBoard();
-            renderHandAndArchive();
-          });
-          btnEl.addEventListener('dragstart', function (ev) {
-            app.draggingColor = chosenColor;
-            app.placingAnimalCardId = null;
-            if (ev.dataTransfer) {
-              ev.dataTransfer.setData('text/plain', chosenColor);
-              ev.dataTransfer.effectAllowed = 'move';
-            }
-            if (app.selectedColor !== chosenColor) {
-              app.selectedColor = chosenColor;
-              var siblings = dom.pendingDock.querySelectorAll('.pending-token-btn');
-              for (var si = 0; si < siblings.length; si++) {
-                siblings[si].classList.toggle(
-                  'active',
-                  siblings[si].getAttribute('data-color') === chosenColor
-                );
-              }
-              var meta = E.COLOR_META[chosenColor];
-              if (dom.stackTipLine && meta) {
-                dom.stackTipLine.textContent = meta.name + '叠放规则：' + meta.stackTip;
-              }
-              renderPlayerBoard();
-            }
-            btnEl.classList.add('is-dragging');
-          });
-          btnEl.addEventListener('dragend', function () {
-            app.draggingColor = null;
-            btnEl.classList.remove('is-dragging');
-            var hoverCells = dom.playerBoardSvg
-              ? dom.playerBoardSvg.querySelectorAll('.hex-cell.drag-over')
-              : [];
-            for (var hi = 0; hi < hoverCells.length; hi++) {
-              hoverCells[hi].classList.remove('drag-over');
-            }
-          });
-        })(color, pBtn);
+        pBtn.setAttribute('aria-pressed', String(isActive));
+        bindTokenDrag(pBtn, color);
         dom.pendingDock.appendChild(pBtn);
       }
     } else if (st.status === 'active' && isHuman) {
@@ -1494,49 +1660,46 @@
     dom.btnUndo.disabled = !canUndo;
     dom.btnUndo.innerHTML =
       !app.onlineMode && canUndo
-        ? '<span>↶ 撤销 (' + app.turnUndoStack.length + ')</span>'
+        ? '<span>↶ 撤销<span class="undo-count"> (' + app.turnUndoStack.length + ')</span></span>'
         : '<span>↶ 撤销</span>';
 
     var canEndTurn =
       isHuman &&
       p0.spirit_choices.length === 0 &&
       st.taken_group !== null &&
-      st.pending_tokens.length === 0;
+      st.pending_tokens.length === 0 &&
+      TUT.allowsAction(tutStep, { type: 'end_turn' });
     dom.btnEndTurn.disabled = !canEndTurn;
+    var lastTurn = canEndTurn && E.isLastTurn(st);
+    dom.btnEndTurn.textContent = lastTurn ? '结束我的最后一回合' : canEndTurn ? '结束回合 ✓' : '结束回合';
+    dom.btnEndTurn.classList.toggle('last-turn', lastTurn);
+    dom.btnEndTurn.title = lastTurn ? '结束后你将不再行动（Enter）' : '放完圆片后结束回合（Enter）';
+    var ready = isHuman && !p0.spirit_choices.length && !app.placingAnimalCardId ? readyCards() : [];
+    var readyButton = $('btn-ready-animals');
+    readyButton.classList.toggle('hidden', !ready.length);
+    readyButton.textContent = '可安置 ' + ready.length;
+    readyButton.setAttribute('aria-label', '可安置 ' + ready.length + ' 张手牌，' +
+      ready.map(function (card) { return E.CARDS[card.id].name; }).join('、'));
+    $('turn-command-bar').classList.toggle('placing-animal', !!app.placingAnimalCardId);
+    $('turn-command-bar').classList.toggle('has-pending', !!st.pending_tokens.length && isHuman);
     dom.btnEndTurn.classList.toggle(
       'tutorial-spotlight',
       !!(tutStep && tutStep.spotlight === 'end-turn' && canEndTurn)
     );
 
-    // Contextual stacking tip line
     if (app.placingAnimalCardId) {
-      dom.stackTipLine.textContent =
-        '提示：鼠标悬停绿色高亮格可预览完整栖息地；方块放置后该格锁定，其余辅助格可继续改建。';
+      dom.stackTipLine.textContent = '放置方块后目标格锁定，周围的辅助格仍可改建。';
     } else if (isHuman && app.selectedColor) {
-      var meta = E.COLOR_META[app.selectedColor];
-      dom.stackTipLine.textContent = meta.name + '叠放规则：' + meta.stackTip;
-    } else if (isHuman && st.taken_group !== null && st.pending_tokens.length === 0) {
-      var readyAnimals = 0;
-      var mOpts = matchOptsForState(st);
-      for (var r = 0; r < p0.cards.length; r++) {
-        if (
-          !E.isCardComplete(p0.cards[r]) &&
-          (E.animalTargets(p0, p0.cards[r].id, null, mOpts).length > 0 ||
-            (st.crescendo && E.sanctuaryAnimalTargets(p0, p0.cards[r].id).length > 0))
-        ) {
-          readyAnimals++;
-        }
-      }
-      if (readyAnimals > 0) {
-        dom.stackTipLine.textContent =
-          '提示：你有 ' + readyAnimals + ' 张手牌当前可安置动物方块，别忘了放完再结束回合！';
-      } else {
-        dom.stackTipLine.textContent =
-          '提示：确认不需要再拿牌或安置动物后，点击「结束回合 ✓」。';
-      }
+      dom.stackTipLine.textContent = E.COLOR_META[app.selectedColor].name + '叠放规则：' + stackTip(app.selectedColor, st.board_side);
+    } else if (tutStep && !tutStep.practice && isHuman) {
+      dom.stackTipLine.textContent = tutStep.title;
+    } else if (canEndTurn) {
+      dom.turnGuideText.textContent = lastTurn ? '这是你的最后一回合，结束后无法再行动。' :
+        (ready.length ? '还有 ' + ready.length + ' 张手牌可安置，可继续或结束回合。' :
+        (st.took_card ? '圆片已放完，可以结束回合。' : '圆片已放完，可再拿一张牌或结束回合。'));
+      dom.stackTipLine.textContent = ready.length ? '点「可安置」查看落点。结束回合会跳过余下操作。' : '点牌面查看栖息地与得分。';
     } else {
-      dom.stackTipLine.textContent =
-        '提示：点击卡面查看/拿牌；支持拖拽放圆片及快捷键（1–5 选盘/圆片，Z 撤销，Enter 结束回合）。';
+      dom.stackTipLine.textContent = '点牌面查看栖息地与得分。快捷键 1–5 选盘或圆片，Z 撤销，Enter 结束回合。';
     }
   }
 
@@ -1819,32 +1982,6 @@
           groupEl.addEventListener('mouseleave', function () {
             onBoardHexLeave(cellIndex);
           });
-          groupEl.addEventListener('dragover', function (ev) {
-            var color = app.draggingColor || app.selectedColor;
-            if (!color || !app.state || app.state.active_seat !== 0) return;
-            if (app.state.pending_tokens.indexOf(color) === -1) return;
-            var p0Cur = app.state.players[0];
-            if (E.canStackForPlayer(p0Cur, cellIndex, color, app.state.board_side)) {
-              ev.preventDefault();
-              if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
-              groupEl.classList.add('drag-over');
-            }
-          });
-          groupEl.addEventListener('dragleave', function () {
-            groupEl.classList.remove('drag-over');
-          });
-          groupEl.addEventListener('drop', function (ev) {
-            ev.preventDefault();
-            groupEl.classList.remove('drag-over');
-            var transferred = ev.dataTransfer ? ev.dataTransfer.getData('text/plain') : '';
-            var dropColor = transferred || app.draggingColor || app.selectedColor;
-            app.draggingColor = null;
-            if (!dropColor || !app.state || app.state.active_seat !== 0) return;
-            if (app.state.pending_tokens.indexOf(dropColor) === -1) return;
-            app.placingAnimalCardId = null;
-            app.selectedColor = dropColor;
-            onBoardHexClicked(cellIndex);
-          });
         })(i, cellGroup);
       }
 
@@ -1986,27 +2123,23 @@
     var legalAnimalSet = {};
     var supportSet = {};
     var tutorialHintSet = {};
+    var step = app.inTutorial ? TUT.computeStep(st) : null;
 
     if (isHuman) {
       if (app.placingAnimalCardId) {
         var matches = E.matchingHabitatPlacements(p0, app.placingAnimalCardId, null, matchOptsForState(st));
         for (var i = 0; i < matches.length; i++) {
-          legalAnimalSet[matches[i].target] = true;
+          if (TUT.allowsAction(step, { type: 'place_animal', card_id: app.placingAnimalCardId, cell: matches[i].target })) {
+            legalAnimalSet[matches[i].target] = true;
+          }
         }
       } else if (app.selectedColor && st.pending_tokens.indexOf(app.selectedColor) !== -1) {
         for (var c = 0; c < E.CELLS.length; c++) {
-          if (E.canStackForPlayer(p0, c, app.selectedColor, st.board_side)) {
+          if (E.canStackForPlayer(p0, c, app.selectedColor, st.board_side) &&
+              TUT.allowsAction(step, { type: 'place_token', color: app.selectedColor, cell: c })) {
             legalTokenSet[c] = true;
+            if (step && !step.practice) tutorialHintSet[c] = true;
           }
-        }
-      }
-    }
-
-    if (app.inTutorial) {
-      var tStep = TUT.computeStep(st);
-      if (tStep && tStep.hintCells) {
-        for (var th = 0; th < tStep.hintCells.length; th++) {
-          tutorialHintSet[tStep.hintCells[th]] = true;
         }
       }
     }
@@ -2032,10 +2165,11 @@
     var supportCells = {};
     var previewTargets = {};
 
-    if (app.placingAnimalCardId && app.hoveredCell !== null) {
+    if (app.placingAnimalCardId) {
       var matches = E.matchingHabitatPlacements(p0, app.placingAnimalCardId, null, matchOptsForState(st));
+      var showOnlyMatch = matches.length === 1 && narrowTable();
       for (var i = 0; i < matches.length; i++) {
-        if (matches[i].target === app.hoveredCell) {
+        if (matches[i].target === app.hoveredCell || showOnlyMatch) {
           for (var k = 0; k < matches[i].cells.length; k++) {
             supportCells[matches[i].cells[k]] = true;
           }
@@ -2085,7 +2219,7 @@
     var st = app.state;
     var p0 = st.players[0];
     dom.parchmentFrame.setAttribute('data-side', st.board_side);
-    dom.boardSideBadge.textContent = sideMeta(st.board_side).badge;
+    dom.boardSideBadge.textContent = sideMeta(st.board_side).name + '版图';
     var emptyCnt = E.emptySpacesCount(p0, st.board_side);
     dom.boardEmptyBadge.textContent =
       '剩余空格 ' + emptyCnt + (emptyCnt <= 2 ? '（终局线！）' : '');
@@ -2146,7 +2280,7 @@
           showToast(
             E.COLOR_META[app.selectedColor].name +
               '无法叠放于此格：' +
-              E.COLOR_META[app.selectedColor].stackTip
+              stackTip(app.selectedColor, st.board_side)
           );
         }
       }
@@ -2222,7 +2356,7 @@
   function onBoardHexLeave(cellIdx) {
     if (app.hoveredCell === cellIdx) {
       app.hoveredCell = null;
-      dom.boardHoverCaption.textContent = '悬停或点击六角格查看叠层与规则';
+      dom.boardHoverCaption.textContent = '点选六角格查看地形与叠层';
       if (app.placingAnimalCardId) {
         updateBoardHoverPreview();
       }
@@ -2372,6 +2506,7 @@
         (canPlace || canPlaceSanct ? ' can-place-animal' : '') +
         (isSelected ? ' selected-for-place' : '') +
         (tutStep && tutStep.spotlight === 'hand-' + entry.id ? ' tutorial-spotlight' : '');
+      btn.dataset.cardId = entry.id;
       btn.title = def.code + ' ' + def.name + '（已安置 ' + entry.placed + '/' + def.points.length + '）';
 
       var img = document.createElement('img');
@@ -2445,7 +2580,8 @@
           'tactile-btn ' +
           (isSelected ? 'btn-gold' : 'btn-emerald') +
           ' hand-quick-place-btn';
-        qBtn.textContent = isSelected ? '取消安置' : '直接安置 ▸';
+        qBtn.textContent = isSelected ? '取消安置' : '选择落点 ▸';
+        qBtn.setAttribute('aria-label', (isSelected ? '取消安置' : '选择落点，') + def.name);
         (function (cid, selected) {
           qBtn.addEventListener('click', function () {
             SFX.playClick();
@@ -2453,6 +2589,7 @@
             renderTurnCommandBar();
             renderPlayerBoard();
             renderHandAndArchive();
+            if (!selected) revealBoard();
           });
         })(entry.id, isSelected);
         wrap.appendChild(qBtn);
@@ -2764,9 +2901,38 @@
   /* =========================================================================
      Modals: Card Detail, Spirit Choice, New Game, Solo Replace, Opponents, Game Over
      ========================================================================= */
+  var modalStack = [];
+
+  function topDialog() {
+    var current = modalStack[modalStack.length - 1];
+    return current ? current.el : document.querySelector('.modal-backdrop:not(.hidden)');
+  }
+
+  function dialogFocusables(el) {
+    return Array.from(el.querySelectorAll('button:not(:disabled), input:not(:disabled), a[href], select, textarea, [tabindex="0"]'))
+      .filter(function (node) { return node.getClientRects().length && !node.closest('.hidden'); });
+  }
+
+  function cycleDialogFocus(ev, dialog) {
+    var items = dialogFocusables(dialog);
+    var index = items.indexOf(document.activeElement);
+    if (!items.length || index === -1 || (ev.shiftKey ? index === 0 : index === items.length - 1)) {
+      ev.preventDefault();
+      if (items.length) items[ev.shiftKey ? items.length - 1 : 0].focus();
+    }
+  }
+
   function openModal(id) {
     var el = $(id);
-    if (el) el.classList.remove('hidden');
+    if (el && el.classList.contains('hidden')) {
+      var opener = document.activeElement;
+      modalStack.push({ el: el, opener: opener });
+      el.classList.remove('hidden');
+      var sheet = el.querySelector('.modal-sheet');
+      if (sheet) sheet.scrollTop = 0;
+      el.tabIndex = -1;
+      el.focus({ preventScroll: true });
+    }
     if (el && id === 'online-modal' && root.HarmoniesOnline) {
       el.scrollTop = 0;
       if (root.HarmoniesOnline.syncHubBodyClass) root.HarmoniesOnline.syncHubBodyClass();
@@ -2775,7 +2941,20 @@
 
   function closeModal(id) {
     var el = $(id);
-    if (el) el.classList.add('hidden');
+    if (el && !el.classList.contains('hidden')) {
+      el.classList.add('hidden');
+      var index = modalStack.findIndex(function (entry) { return entry.el === el; });
+      if (index !== -1) {
+        var opener = modalStack.splice(index, 1)[0].opener;
+        if (!opener.isConnected && opener.dataset.cardId) {
+          opener = document.querySelector('[data-card-id="' + opener.dataset.cardId + '"]') ||
+            dom.marketCardsRow.querySelector('button');
+        }
+        if (index === modalStack.length && opener && opener.getClientRects().length) {
+          opener.focus({ preventScroll: true });
+        }
+      }
+    }
     if (id === 'opponent-modal' && dom.opponentModalBody) {
       dom.opponentModalBody.innerHTML = '';
     }
@@ -2785,6 +2964,7 @@
   }
 
   function closeAllModals() {
+    modalStack.length = 0;
     var modals = document.querySelectorAll('.modal-backdrop');
     for (var i = 0; i < modals.length; i++) {
       modals[i].classList.add('hidden');
@@ -3088,15 +3268,29 @@
     if (sourceZone === 'market') {
       var inMarket = st.market.indexOf(cardId) !== -1;
       var readyOnBoard = E.animalTargets(p0, cardId, null, mOpts).length;
-      if (isHumanTurn && inMarket && !st.took_card && E.incompleteCount(p0) < 4) {
+      var step = app.inTutorial ? TUT.computeStep(st) : null;
+      if (!TUT.allowsAction(step, { type: 'take_animal', card_id: cardId })) {
+        dom.cardModalStatus.textContent = '当前练习 · ' + step.desc;
+      } else if (isHumanTurn && inMarket && !st.took_card && E.incompleteCount(p0) < 4) {
         dom.cardModalStatus.textContent =
           readyOnBoard > 0
             ? '✨ 你的棋盘当前已有 ' + readyOnBoard + ' 处完整匹配的栖息地，拿取后可立即安置！'
             : '当前可以拿取此牌加入你的手牌（每回合最多拿 1 张）。';
         var takeBtn = document.createElement('button');
         takeBtn.type = 'button';
-        takeBtn.className = 'tactile-btn btn-gold';
-        takeBtn.textContent = def.whisper ? '拿取此低语牌' : '拿取此动物牌';
+        if (readyOnBoard > 0) {
+          var selectBtn = document.createElement('button');
+          selectBtn.type = 'button';
+          selectBtn.className = 'tactile-btn btn-emerald';
+          selectBtn.textContent = '拿取并选落点';
+          selectBtn.addEventListener('click', function () {
+            executeHumanAction({ type: 'take_animal', card_id: cardId },
+              { closeModal: 'card-modal', selectTarget: true });
+          });
+          dom.cardModalActions.appendChild(selectBtn);
+        }
+        takeBtn.className = 'tactile-btn ' + (readyOnBoard ? 'btn-wood' : 'btn-gold');
+        takeBtn.textContent = readyOnBoard ? '只拿牌' : (def.whisper ? '拿取此低语牌' : '拿取此动物牌');
         takeBtn.addEventListener('click', function () {
           executeHumanAction(
             { type: 'take_animal', card_id: cardId },
@@ -3153,6 +3347,7 @@
               renderTurnCommandBar();
               renderPlayerBoard();
               renderHandAndArchive();
+              revealBoard();
             });
             dom.cardModalActions.appendChild(chooseCellBtn);
 
@@ -3160,7 +3355,8 @@
               var directBtn = document.createElement('button');
               directBtn.type = 'button';
               directBtn.className = 'tactile-btn btn-gold';
-              directBtn.textContent = '直接安置到格 ' + (targets[0] + 1);
+              var delta = E.animalScoreDelta(p0, cardId, targets[0], st.board_side);
+              directBtn.textContent = '安置到第 ' + (targets[0] + 1) + ' 格 · ' + (delta >= 0 ? '+' : '') + delta + ' 分';
               directBtn.addEventListener('click', function () {
                 executeHumanAction(
                   { type: 'place_animal', card_id: cardId, cell: targets[0] },
@@ -3623,6 +3819,25 @@
     }
 
     var waterLabel = goSm.waterLabel;
+    var comparison = $('score-comparison');
+    comparison.textContent = '';
+    if (ranks.length > 1) {
+      var mine = ranks.find(function (rank) { return rank.seat === 0; });
+      var rival = ranks.find(function (rank) { return rank.seat !== 0; });
+      var labels = { trees: '树木', mountains: '山脉', fields: '田野', buildings: '建筑',
+        water: waterLabel, animals: '动物', spirits: '自然之灵', whispers: '低语', sanctuaries: '圣所' };
+      var ahead = mine.score >= rival.score;
+      var differences = Object.keys(labels).map(function (key) {
+        return { name: labels[key], value: (mine.score_breakdown[key] - rival.score_breakdown[key]) * (ahead ? 1 : -1) };
+      }).filter(function (item) { return item.value > 0; }).sort(function (a, b) { return b.value - a.value; });
+      if (differences.length) {
+        var best = differences[0].value;
+        var tied = differences.filter(function (item) { return item.value === best; });
+        comparison.textContent = '与' + seatDisplayName(rival.seat) + '相比，你的' +
+          tied.map(function (item) { return item.name; }).join('、') + (tied.length > 1 ? '各' : '') +
+          (ahead ? '领先 ' : '落后 ') + best + ' 分。';
+      }
+    }
     var rowsHtml = ranks
       .map(function (r) {
         var bd = r.score_breakdown;
@@ -3748,9 +3963,18 @@
       startInteractiveTutorial();
     });
 
+    $('btn-exit-practice').addEventListener('click', exitInteractiveTutorial);
     dom.btnTutorialExit.addEventListener('click', function () {
       SFX.playClick();
       exitInteractiveTutorial();
+    });
+
+    $('btn-ready-animals').addEventListener('click', showReadyCards);
+    [$('live-score'), $('mobile-live-score')].forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        dom.scoreRibbon.focus({ preventScroll: true });
+        dom.scoreRibbon.scrollIntoView({ block: 'center' });
+      });
     });
 
     dom.btnUndo.addEventListener('click', function () {
@@ -3885,6 +4109,12 @@
     });
 
     document.addEventListener('keydown', function (ev) {
+      if (ev.defaultPrevented) return;
+      if (ev.key === 'Escape' && app.cancelDrag) {
+        app.cancelDrag();
+        renderTurnCommandBar();
+        return;
+      }
       var activeEl = document.activeElement;
       var tag = activeEl && activeEl.tagName ? activeEl.tagName.toUpperCase() : '';
       var inTextInput =
@@ -3893,23 +4123,21 @@
         tag === 'SELECT' ||
         Boolean(activeEl && activeEl.isContentEditable);
 
+      var dialog = topDialog();
+      if (ev.key === 'Tab' && dialog) {
+        cycleDialogFocus(ev, dialog);
+        return;
+      }
       if (ev.key === 'Escape') {
         if (root.HarmoniesOnline && root.HarmoniesOnline.isChatDrawerOpen && root.HarmoniesOnline.isChatDrawerOpen()) {
           SFX.playClick();
           root.HarmoniesOnline.closeChatDrawer();
           return;
         }
-        var openModals = document.querySelectorAll('.modal-backdrop:not(.hidden)');
-        if (openModals.length > 0) {
-          // Close non-hub overlay modals first so Escape on e.g. new-game-modal over lobby only closes the top modal
-          var closedNonOnline = false;
-          for (var i = 0; i < openModals.length; i++) {
-            var mid = openModals[i].id;
-            if (mid === 'spirit-modal' || mid === 'online-modal') continue;
-            closeModal(mid);
-            closedNonOnline = true;
-          }
-          if (closedNonOnline) {
+        if (dialog) {
+          if (dialog.id === 'spirit-modal') return;
+          if (dialog.id !== 'online-modal') {
+            closeModal(dialog.id);
             SFX.playClick();
             return;
           }
@@ -3940,8 +4168,7 @@
 
       if (inTextInput) return;
 
-      var hasOpenModal = document.querySelectorAll('.modal-backdrop:not(.hidden)').length > 0;
-      if (hasOpenModal) return;
+      if (dialog) return;
 
       var lower = (ev.key || '').toLowerCase();
       if ((ev.ctrlKey || ev.metaKey) && lower === 'z' && !ev.shiftKey) {
@@ -4172,7 +4399,7 @@
     app.onlineMode = app.onlineCanUndo = app.inTutorial = false;
     app.onlineRoom = app.onlineSeats = app.onlineLastRev = app.onlineLogOrder = null;
     app.state = app.savedMatchBackup = app.singlePlayerBackup = null;
-    app.placingAnimalCardId = app.selectedColor = app.lastAnimated = null;
+    app.placingAnimalCardId = app.selectedColor = app.lastAnimated = app.pendingPlacement = null;
     app.turnUndoStack = [];
     app.log = [];
     app.aiStatusBySeat = {};
@@ -4193,6 +4420,7 @@
     app.state = saved.state;
     app.turnUndoStack = saved.turnUndoStack || [];
     app.log = saved.log || [];
+    app.selectedColor = saved.selectedColor;
     syncSelectedColor();
     renderAll();
     if (app.state.active_seat !== 0) scheduleAiStep();
@@ -4234,7 +4462,9 @@
         SFX.playCardFlip();
         if (cardDef) {
           var readyNow = E.animalTargets(nextState.players[0], act.card_id, null, matchOptsForState(nextState)).length;
-          if (readyNow > 0) {
+          if (readyNow > 0 && app.pendingPlacement === act.card_id) {
+            app.placingAnimalCardId = act.card_id;
+          } else if (readyNow > 0) {
             showToast('已拿取「' + cardDef.name + '」— 棋盘已有 ' + readyNow + ' 处栖息地可立即安置！');
           } else {
             showToast('已拿取「' + cardDef.name + '」');
@@ -4334,6 +4564,7 @@
       closeModal('rules-modal');
       closeModal('solo-replace-modal');
       closeModal('opponent-modal');
+      closeModal('ready-modal');
       closeModal('gameover-modal');
       closeModal('card-modal');
     }
@@ -4371,7 +4602,11 @@
     var pendingFx = null;
     var isFreshJoin = prevRev === null || prevRoomCode !== room.code;
     if (!isFreshJoin && room.rev !== prevRev) {
-      if (room.rev < prevRev) {
+      if (room.undo || room.rev < prevRev) {
+        dom.boardFxLayer.replaceChildren();
+        if (nextState.active_seat === 0 && prevState) {
+          app.selectedColor = returnedToken(prevState.pending_tokens, nextState.pending_tokens) || app.selectedColor;
+        }
         SFX.playUndo();
         app.placingAnimalCardId = null;
         app.lastAnimated = null;
@@ -4388,6 +4623,7 @@
       app.placingAnimalCardId = null;
     }
 
+    if (room.rev !== prevRev || isFreshJoin) app.pendingPlacement = null;
     app.state = nextState;
     app.onlineSeats = rotated.seats;
     app.onlineRoom = room;
@@ -4406,6 +4642,10 @@
     syncSelectedColor();
     renderAll();
 
+    if (room.rev !== prevRev && !room.undo && room.lastAction && room.lastAction.seat === room.me) {
+      if (room.lastAction.type === 'take_tokens' || app.placingAnimalCardId) revealBoard();
+      if (room.lastAction.type === 'end_turn' && room.phase === 'playing') revealSupply();
+    }
     if (pendingFx) {
       setTimeout(function () {
         spawnBoardFx(pendingFx.cell, pendingFx.text, pendingFx.color, pendingFx.isAnimal);
@@ -4439,6 +4679,7 @@
           if (message) showToast(message);
         },
         onError: function (message) {
+          app.pendingPlacement = null;
           SFX.playError();
           if (message) showToast(message);
         },

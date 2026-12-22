@@ -1345,6 +1345,40 @@
     state.active_seat = (state.active_seat + 1) % state.player_count;
   }
 
+  function placeAnimalCube(player, cardId, cell) {
+    var def = CARDS_SOURCE[cardId];
+    if (def.whisper) {
+      if (!player.whisper_cubes) {
+        player.whisper_cubes = new Array(CELLS.length).fill(null);
+      }
+      player.whisper_cubes[cell] = cardId;
+    } else {
+      player.cubes[cell] = cardId;
+    }
+    for (var c = 0; c < player.cards.length; c++) {
+      if (player.cards[c].id === cardId) {
+        player.cards[c].placed += 1;
+        break;
+      }
+    }
+  }
+
+  // Preview a legal target on a copy of the player's board. This also works
+  // with a redacted online deck and includes shared-cell and spirit bonuses.
+  function animalScoreDelta(player, cardId, cell, boardSide) {
+    var preview = cloneState(player);
+    placeAnimalCube(preview, cardId, cell);
+    return scoreBreakdown(preview, boardSide).total - scoreBreakdown(player, boardSide).total;
+  }
+
+  function isLastTurn(state) {
+    if (state.final_round !== null || emptySpacesCount(state.players[state.active_seat], state.board_side) <= 2) return true;
+    var refill = state.token_groups.reduce(function (total, group) {
+      return total + (state.player_count === 1 ? 3 : 3 - group.length);
+    }, 0);
+    return (state.bag_count == null ? state.bag.length : state.bag_count) < refill;
+  }
+
   function applyAction(state, seat, action) {
     var legal = legalActions(state, seat);
     var canonical = null;
@@ -1418,22 +1452,7 @@
       });
       result.took_sanctuary = true;
     } else if (kind === 'place_animal') {
-      var cardId = canonical.card_id;
-      var def = CARDS_SOURCE[cardId];
-      if (def.whisper) {
-        if (!player.whisper_cubes) {
-          player.whisper_cubes = new Array(CELLS.length).fill(null);
-        }
-        player.whisper_cubes[canonical.cell] = cardId;
-      } else {
-        player.cubes[canonical.cell] = cardId;
-      }
-      for (var c = 0; c < player.cards.length; c++) {
-        if (player.cards[c].id === cardId) {
-          player.cards[c].placed += 1;
-          break;
-        }
-      }
+      placeAnimalCube(player, canonical.card_id, canonical.cell);
     } else if (kind === 'place_animal_sanctuary') {
       var aCardId = canonical.card_id;
       var targetSanctId = canonical.sanctuary_id;
@@ -1835,6 +1854,8 @@
     incompleteCount: incompleteCount,
     isCardComplete: isCardComplete,
     emptySpacesCount: emptySpacesCount,
+    isLastTurn: isLastTurn,
+    animalScoreDelta: animalScoreDelta,
     connectedGroups: connectedGroups,
     shortestDistances: shortestDistances,
     spiritScore: spiritScore,

@@ -8,7 +8,7 @@
     "start": "node server/index.js",
     "dev": "node server/index.js --static",
     "start:standalone": "node server/index.js --static",
-    "test": "node tests/test_server.js",
+    "test": "node tests/test_tutorial.js && node tests/test_server.js",
     "test:match": "node tests/match-check.js"
   },
   "engines": {

@@ -622,6 +622,7 @@ test('5. Authoritative ACTION validation, rev checks, and intra-turn UNDO', func
     sendMsg(rm, ws0, { type: 'UNDO', rev: r0.rev });
     r0 = ws0.last();
     assert.strictEqual(r0.rev, 3);
+    assert.strictEqual(r0.undo, true);
     assert.strictEqual(r0.canUndo, false);
     assert.strictEqual(r0.state.pending_tokens.length, 0);
     assert.strictEqual(r0.state.token_groups[0].length, 3);
@@ -629,6 +630,7 @@ test('5. Authoritative ACTION validation, rev checks, and intra-turn UNDO', func
 
     // Complete full turn -> UNDO after end_turn fails
     sendMsg(rm, ws0, { type: 'ACTION', rev: r0.rev, action: { type: 'take_tokens', group: 1 } });
+    assert.strictEqual(ws0.last().undo, false);
     for (var i = 0; i < 3; i++) {
       r0 = ws0.last();
       var color = r0.state.pending_tokens[0];
@@ -1259,6 +1261,37 @@ test('14. index.js trustProxyAuth binds X-OPY-* headers to deterministic clientI
     c2.close();
   } finally {
     await srv.close();
+  }
+});
+
+test('15. Waiting host + AI: grace survives a refresh, cancels old timer and expires on further absence', async function () {
+  var rm = createRoomManager({ waitingDisconnectMs: 20, soloWaitingDisconnectMs: 140 });
+  try {
+    var ws = createFakeWs();
+    var hello = { type: 'HELLO', clientId: hexId(), nickname: '房主' };
+    sendMsg(rm, ws, hello);
+    sendMsg(rm, ws, { type: 'CREATE', side: 'D', private: true, spirits: true });
+    sendMsg(rm, ws, { type: 'ADD_BOT' });
+    var room = ws.last();
+    assert.strictEqual(room.waitingGraceMs, 140);
+    rm.handleDisconnect(ws);
+    await sleep(50);
+    var back = createFakeWs();
+    sendMsg(rm, back, hello);
+    assert.strictEqual(back.last().code, room.code);
+    assert.strictEqual(back.last().side, 'D');
+    assert.strictEqual(back.last().private, true);
+    assert.deepStrictEqual(back.last().seats, room.seats);
+    await sleep(120);
+    assert.strictEqual(rm.getRoomCount(), 1);
+    rm.handleDisconnect(back);
+    await sleep(180);
+    assert.strictEqual(rm.getRoomCount(), 0);
+    var expired = createFakeWs();
+    sendMsg(rm, expired, hello);
+    assert.strictEqual(expired.last().code, null);
+  } finally {
+    rm.destroy();
   }
 });
 

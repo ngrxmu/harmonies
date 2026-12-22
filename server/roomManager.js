@@ -7,6 +7,7 @@ var AI = require('../public/ai.js');
 var DEFAULTS = {
   maxRooms: 100,
   waitingDisconnectMs: 45 * 1000,
+  soloWaitingDisconnectMs: 180 * 1000,
   playingOfflineBotMs: 60 * 1000,
   allOfflineReclaimMs: 180 * 1000,
   idleRoomMs: 30 * 60 * 1000,
@@ -262,6 +263,8 @@ function createRoomManager(userOptions) {
       state: room.state ? redactStateForSeat(room.state, viewerSeat) : null,
       rev: room.rev,
       canUndo: canUndo,
+      undo: room.undoRev === room.rev,
+      waitingGraceMs: room.phase === 'waiting' ? waitingGraceMs(room) : undefined,
       chat: room.chat.slice(),
       log: room.log.slice(),
       lastAction: room.lastAction ? Object.assign({}, room.lastAction) : null,
@@ -364,6 +367,12 @@ function createRoomManager(userOptions) {
     room.seatTimers.set(clientId, t);
   }
 
+  function waitingGraceMs(room) {
+    // Preserve the ordinary host handover deadline when others are waiting.
+    var humans = room.seats.filter(function (seat) { return !seat.bot; });
+    return humans.length === 1 ? opts.soloWaitingDisconnectMs : opts.waitingDisconnectMs;
+  }
+
   function scheduleWaitingDisconnectTimer(room, clientId) {
     clearSeatTimer(room, clientId);
     if (destroyed || !rooms.has(room.code) || room.phase !== 'waiting') return;
@@ -376,7 +385,7 @@ function createRoomManager(userOptions) {
       if (seat.bot || seat.online) return;
 
       removeWaitingSeat(room, seatIdx, '断线超时已被移出房间');
-    }, opts.waitingDisconnectMs);
+    }, waitingGraceMs(room));
     if (typeof t.unref === 'function') {
       t.unref();
     }
@@ -988,6 +997,7 @@ function createRoomManager(userOptions) {
     room.log = snapshot.log;
     room.lastAction = snapshot.lastAction;
     room.rev += 1;
+    room.undoRev = room.rev;
     room.lastActivityAt = Date.now();
 
     broadcastRoom(room);

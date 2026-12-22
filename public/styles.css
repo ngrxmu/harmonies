@@ -3150,3 +3150,202 @@ body {
     width: 100%;
   }
 }
+
+/* Live score and the first placement on each printed wildlife card. */
+.live-score {
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  cursor: pointer;
+  color: #ffe6a5;
+  border: 1px solid #c5a061;
+  background: linear-gradient(#3a3d29, #242c20);
+}
+.live-score:hover, .live-score:focus-visible, .score-ribbon:focus-visible {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 2px;
+}
+.mobile-live-score, .settlement-scroll-hint, #score-comparison:empty { display: none; }
+#score-comparison {
+  font-size: 14px;
+  color: #ffdfa3;
+  margin: 10px 0;
+}
+.market-pattern {
+  position: absolute;
+  inset: auto 0 0;
+  height: 38%;
+  display: flex;
+  align-items: center;
+  padding: 1px 2px;
+  gap: 1px;
+  pointer-events: none;
+  border-radius: 0 0 8px 8px;
+  background: linear-gradient(#263b31ed, #0e2825);
+  border-top: 1px solid #e8cc86;
+}
+.market-pattern svg { flex: 1; min-width: 0; height: 100%; }
+.market-pattern b { color: #ffe2a1; font: 800 12px/1 system-ui, sans-serif; }
+.pending-token-btn:disabled { opacity: .48; cursor: default; }
+.pending-token-btn > * { pointer-events: none; }
+.turn-command-bar.placing-animal .pending-dock { display: none; }
+#btn-end-turn.last-turn { background: linear-gradient(#8f4825, #67301b); border-color: #ffce83; }
+#ready-modal .modal-sheet { max-width: 420px; }
+#ready-title { margin: 0 40px 14px 0; font-size: 18px; color: var(--gold); }
+#ready-list button { min-height: 44px; }
+.modal-backdrop:focus { outline: none; }
+.modal-sheet { overscroll-behavior: contain; }
+body:has(.modal-backdrop:not(.hidden)) { overflow: hidden; }
+
+@media (min-width: 861px) {
+  body { overflow-x: clip; }
+  html { scroll-padding-top: 60px; }
+}
+@media (min-width: 861px) and (max-width: 1130px) {
+  .top-bar { padding-inline: 8px; gap: 6px; }
+  .top-bar .top-right, .top-bar .top-center { gap: 5px; }
+  .top-bar .tactile-btn { padding-inline: 8px; }
+  .top-bar .brand-sub, .top-bar .brand-hex, .top-right .btn-ico { display: none; }
+  .top-bar .top-center:has(.exp-pill:not(.hidden)) .counter-pill { display: none; }
+  .turn-controls-row .pending-token-btn { gap: 2px; padding-inline: 4px; }
+  .turn-controls-row .pending-dock { gap: 4px; }
+  .turn-controls-row .action-btn-group .tactile-btn { padding-inline: 7px; font-size: 12px; }
+}
+@media (min-width: 861px) and (max-width: 960px) {
+  .top-center .counter-pill { display: none; }
+  .supply-stage:not(:has(.sanctuary-supply-block:not(.hidden))) {
+    grid-template-columns: 1.1fr 1px 1fr;
+    padding: 6px 9px;
+  }
+  .supply-stage .supply-divider { height: 100%; width: 1px; }
+  .token-coaster { width: clamp(62px, 8.1vw, 78px); }
+  .market-cards-row .card-tile { width: clamp(54px, 6.5vw, 62px); }
+}
+@media (min-width: 861px) and (max-height: 850px) {
+  .table-shell { --extra-height: 0px; }
+  body:has(#tutorial-banner:not(.hidden)) .table-shell,
+  body:has(#online-match-bar:not(.hidden)) .table-shell { --extra-height: 58px; }
+  .board-svg-wrap {
+    width: min(100%, calc((100vh - 376px - var(--extra-height)) * .97));
+    min-width: 280px;
+  }
+  .turn-controls-row { flex-wrap: nowrap; }
+  .pending-empty-label { font-size: 11px; }
+  .pending-token-btn { padding-inline: 4px; gap: 3px; }
+  .action-btn-group { gap: 5px; }
+  .action-btn-group .tactile-btn { padding-inline: 10px; }
+}
+@media (max-width: 860px) {
+  .table-shell { padding-bottom: calc(124px + env(safe-area-inset-bottom)); }
+  .modal-setup .setup-options-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .modal-setup .setup-group { margin-bottom: 9px; }
+  .modal-setup .setup-label { margin-bottom: 4px; }
+  .modal-setup .setup-opt { padding: 6px 8px; }
+  .modal-setup .setup-opt strong { font-size: 13px; }
+  .modal-setup .setup-input { min-width: 0; max-width: 46%; min-height: 44px; font-size: 16px; }
+  .modal-setup .setup-footer {
+    position: sticky;
+    bottom: -15px;
+    padding-block: 10px;
+    background: #0e2b2c;
+    border-top: 1px solid #d6ae625c;
+  }
+  .modal-setup .setup-footer button { min-height: 44px; }
+  .modal-setup { scroll-padding-bottom: 72px; }
+  .tutorial-banner-inner {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 3px 8px;
+  }
+  .tutorial-actions { grid-area: 1 / 2; gap: 6px; }
+  .tutorial-actions button { min-height: 38px; }
+  .tutorial-step-badge { justify-self: start; font-size: 11.5px; }
+  .tutorial-copy { grid-column: 1 / -1; }
+  .tutorial-copy strong { display: none; }
+  .tutorial-copy span { font-size: 13px; line-height: 1.4; min-height: 2.8em; }
+  .market-pattern { padding: 0 1px; }
+  .market-pattern b { font-size: 11px; }
+  .market-cards-row .card-badge-pill.badge-place { font-size: 9px; padding: 1px 4px; }
+  .turn-command-bar {
+    position: fixed;
+    z-index: 39;
+    inset: auto 0 0;
+    max-width: 720px;
+    margin-inline: auto;
+    padding: 3px 9px calc(9px + env(safe-area-inset-bottom));
+    border-radius: 15px 15px 0 0;
+    background: linear-gradient(#36291e, #21170f);
+    box-shadow: 0 -4px 18px #03151673, inset 0 1px 0 #eed1955e;
+    gap: 4px;
+  }
+  .turn-guide-row { min-height: 44px; }
+  .turn-guide-text { line-height: 1.35; font-size: 12.5px; }
+  .turn-controls-row { flex-wrap: nowrap; min-height: 44px; }
+  .turn-command-bar .stack-tip-line { display: none; }
+  .pending-dock { flex-wrap: nowrap; min-height: 44px; }
+  .pending-empty-label { display: none; }
+  .pending-token-btn { flex: none; min-width: 46px; gap: 2px; padding: 3px 5px; }
+  .action-btn-group .tactile-btn { font-size: 12px; padding: 5px 8px; min-height: 44px; }
+  .action-btn-group { flex: 1; justify-content: flex-end; }
+  #btn-ready-animals { margin-right: auto; }
+  .turn-command-bar.placing-animal .animal-mode-text { display: none; }
+  .turn-command-bar.placing-animal .animal-mode-bar { padding: 0; border: 0; background: transparent; }
+  .settlement-scroll-hint { display: block; margin: 6px 0; font-size: 12px; color: #e8d6b6; }
+  .card-detail-art-wrap { max-width: min(45vw, 20vh); }
+  .detail-action-row .tactile-btn, .modal-close { min-height: 44px; min-width: 44px; }
+  .detail-action-row { gap: 6px; }
+  .detail-action-row .tactile-btn { padding-inline: 10px; font-size: 13px; }
+  #card-modal-actions {
+    position: sticky;
+    bottom: -15px;
+    z-index: 2;
+    background: #0e2b2c;
+    padding: 6px 0 10px;
+  }
+  .hex-cell { scroll-margin: 100px 0 120px; }
+}
+@media (max-width: 650px) {
+  #live-score, .turn-actor-dot { display: none; }
+  .mobile-live-score {
+    display: block;
+    flex: none;
+    font-size: 12px;
+    padding: 5px 8px;
+    min-height: 44px;
+    border-radius: 10px;
+  }
+  .turn-command-bar.has-pending:has(#btn-ready-animals:not(.hidden)) .pending-token-btn { flex-direction: column; padding: 1px; font-size: 10px; border-radius: 12px; }
+}
+@media (max-width: 430px) {
+  .top-bar:has(#btn-exit-practice:not(.hidden)) .brand-lockup { display: none; }
+  .top-bar #btn-exit-practice { padding-inline: 5px; font-size: 11px; }
+  .turn-command-bar.has-pending .pending-token-btn { flex-direction: column; padding: 1px; font-size: 10px; border-radius: 12px; }
+  .turn-command-bar.has-pending .action-btn-group .tactile-btn { padding-inline: 5px; white-space: nowrap; }
+  .turn-command-bar.has-pending:has(#btn-ready-animals:not(.hidden)) .undo-count { display: none; }
+}
+@media (max-width: 365px) {
+  .turn-command-bar { padding-inline: 5px; }
+  .turn-command-bar.has-pending .pending-token-btn { min-width: 44px; }
+  .mobile-live-score { max-width: 38%; line-height: 1.3; }
+  .turn-guide-text { font-size: 12px; }
+  .turn-command-bar.has-pending .action-btn-group .tactile-btn { font-size: 11px; padding-inline: 3px; }
+  .turn-command-bar.has-pending .action-btn-group { gap: 3px; }
+  .turn-command-bar.has-pending .undo-count { display: none; }
+  .action-btn-group .tactile-btn { font-size: 11.5px; padding-inline: 6px; }
+}
+
+.pending-token-btn {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.drag-disc {
+  position: fixed;
+  top: -23px;
+  left: -26px;
+  width: 52px;
+  height: 46px;
+  pointer-events: none;
+  z-index: 70;
+  filter: drop-shadow(0 5px 4px #0008);
+}

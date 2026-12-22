@@ -3029,3 +3029,124 @@ body {
     text-overflow: clip;
   }
 }
+
+/* =========================================================================
+   Harmonies: Crescendo (共鸣渐强) & Pulse (律动) Expansion Styling
+   ========================================================================= */
+.exp-pill {
+  background: linear-gradient(180deg, rgba(96, 56, 138, 0.52) 0%, rgba(44, 24, 72, 0.72) 100%);
+  border-color: rgba(212, 168, 255, 0.45);
+  color: #f3e2ff;
+}
+
+.supply-stage:has(.sanctuary-supply-block:not(.hidden)) {
+  grid-template-columns: minmax(300px, 1.04fr) 1px minmax(320px, 1fr) 1px minmax(195px, 0.56fr);
+}
+
+.sanctuary-cards-row {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.sanctuary-cards-row .card-tile {
+  width: clamp(56px, 8.4vh, 78px);
+  height: auto;
+  aspect-ratio: 280 / 420;
+  overflow: visible;
+  border-color: rgba(243, 214, 139, 0.55);
+}
+
+.sanctuary-cards-row .card-tile img {
+  border-radius: 9px;
+}
+
+/* Keep the 4-layer Sanctuary stack artwork at bottom unobstructed */
+.sanctuary-cards-row .card-badge-pill.badge-sanctuary {
+  top: -10px;
+  bottom: auto;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 9px;
+  line-height: 1.3;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+
+.card-badge-pill.badge-sanctuary {
+  background: linear-gradient(180deg, #b88424 0%, #78510f 100%);
+  color: #fff6d9;
+  border: 1px solid rgba(255, 226, 148, 0.65);
+}
+
+.card-cube-pip.whisper-pip {
+  border-color: rgba(216, 168, 255, 0.7);
+}
+
+.card-cube-pip.filled.whisper-pip {
+  background: linear-gradient(180deg, #a864e6 0%, #652b9c 100%);
+  color: #fff;
+  border-color: #ebd0ff;
+}
+
+.detail-tag.tag-whisper {
+  background: rgba(125, 78, 168, 0.34);
+  border-color: rgba(216, 168, 255, 0.58);
+  color: #f2dcff;
+}
+
+.detail-tag.tag-pulse {
+  background: rgba(34, 128, 118, 0.34);
+  border-color: rgba(126, 232, 206, 0.58);
+  color: #d8fff5;
+}
+
+.detail-tag.tag-sanctuary {
+  background: rgba(176, 124, 34, 0.34);
+  border-color: rgba(247, 216, 124, 0.62);
+  color: #fff0c2;
+}
+
+.archive-chip.archive-sanctuary {
+  border-color: rgba(243, 214, 139, 0.55);
+  background: rgba(94, 66, 22, 0.38);
+}
+
+.setup-expansions-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rule-card.rule-card-wide {
+  grid-column: 1 / -1;
+}
+
+.parchment-frame[data-side="C"] {
+  background:
+    radial-gradient(circle at 50% 50%, rgba(72, 54, 38, 0.16) 0%, transparent 45%),
+    linear-gradient(180deg, #efe2c4 0%, #e1cda5 100%);
+}
+
+.parchment-frame[data-side="D"] {
+  background:
+    radial-gradient(circle at 50% 50%, rgba(196, 140, 72, 0.18) 0%, transparent 60%),
+    linear-gradient(180deg, #f0dcba 0%, #dfc08d 100%);
+}
+
+@media (max-width: 1180px) {
+  .supply-stage:has(.sanctuary-supply-block:not(.hidden)) {
+    grid-template-columns: 1fr;
+  }
+
+  .supply-stage:has(.sanctuary-supply-block:not(.hidden)) .supply-divider {
+    height: 1px;
+    width: 100%;
+  }
+}

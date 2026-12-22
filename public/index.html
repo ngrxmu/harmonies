@@ -68,6 +68,7 @@
     <div class="top-center" id="top-status-cluster">
       <div class="meta-pill round-pill" id="round-pill">第 1 轮</div>
       <div class="meta-pill side-pill" id="side-pill">A面 · 河流</div>
+      <div class="meta-pill exp-pill hidden" id="exp-pill"></div>
       <div class="meta-pill final-pill hidden" id="final-pill">终局轮</div>
       <div class="meta-pill counter-pill" id="bag-pill" title="布袋剩余地形圆片">袋 105</div>
       <div class="meta-pill counter-pill" id="deck-pill" title="牌库剩余动物牌">牌 27</div>
@@ -155,6 +156,19 @@
           <span class="section-hint" id="market-supply-hint">点卡面放大与拿取（每回合限 1 张）</span>
         </div>
         <div class="market-cards-row" id="market-cards-row"></div>
+      </div>
+
+      <div class="supply-divider hidden" id="sanctuary-supply-divider" aria-hidden="true"></div>
+
+      <div class="supply-block sanctuary-supply-block hidden" id="sanctuary-supply-block">
+        <div class="section-head">
+          <div class="section-title">
+            <span class="gold-diamond" aria-hidden="true">⛩</span>
+            <span>公共圣所</span>
+          </div>
+          <span class="section-hint" id="sanctuary-supply-hint">4层奇观堆叠（每回合限 1 枚）</span>
+        </div>
+        <div class="sanctuary-cards-row" id="sanctuary-cards-row"></div>
       </div>
     </section>
 
@@ -276,7 +290,7 @@
           <p class="card-detail-sub" id="card-modal-sub"></p>
 
           <div class="detail-box">
-            <div class="detail-box-label">栖息地构型（可 6 方向旋转，不可镜像）</div>
+            <div class="detail-box-label" id="card-modal-pattern-label">栖息地构型（可 6 方向旋转，不可镜像）</div>
             <div class="detail-pattern-wrap">
               <div class="detail-pattern-diagram" id="card-modal-diagram" aria-hidden="true"></div>
               <div class="detail-pattern-list" id="card-modal-pattern"></div>
@@ -340,7 +354,7 @@
       </div>
 
       <div class="setup-group">
-        <label class="setup-label">地图版面</label>
+        <label class="setup-label">地图版面（基础 A/B 与 共鸣渐强 C/D）</label>
         <div class="setup-options-grid cols-2" id="setup-side-group">
           <button type="button" class="setup-opt selected" data-side="A">
             <strong>A 面 · 河流</strong>
@@ -350,20 +364,50 @@
             <strong>B 面 · 岛屿</strong>
             <span>每个被水域分隔的陆地区域各得 5 分</span>
           </button>
+          <button type="button" class="setup-opt" data-side="C">
+            <strong>C 面 · 环谷（共鸣渐强）</strong>
+            <span>中央格禁放；建筑须邻接 ≥4 色顶层，每栋高达 8 分</span>
+          </button>
+          <button type="button" class="setup-opt" data-side="D">
+            <strong>D 面 · 绿洲（共鸣渐强）</strong>
+            <span>干旱格须邻水灌溉；沃土树木 1/4/9 分，灌溉田野 6 分</span>
+          </button>
         </div>
       </div>
 
       <div class="setup-group">
-        <label class="setup-label">自然之灵模块</label>
-        <div class="setup-options-grid cols-2" id="setup-spirits-group">
-          <button type="button" class="setup-opt selected" data-spirits="false">
-            <strong>基础模式</strong>
-            <span>32 张经典动物牌，轻松上手</span>
-          </button>
-          <button type="button" class="setup-opt" data-spirits="true">
-            <strong>开启自然之灵</strong>
-            <span>开局 10 张自然之灵随机二选一</span>
-          </button>
+        <label class="setup-label">扩展包模块（可自由组合）</label>
+        <div class="setup-expansions-stack">
+          <div class="setup-options-grid cols-2" id="setup-spirits-group">
+            <button type="button" class="setup-opt selected" data-spirits="false">
+              <strong>自然之灵 · 关闭</strong>
+              <span>仅使用基础计分规则</span>
+            </button>
+            <button type="button" class="setup-opt" data-spirits="true">
+              <strong>✧ 开启自然之灵</strong>
+              <span>开局 10 张自然之灵随机二选一</span>
+            </button>
+          </div>
+          <div class="setup-options-grid cols-2" id="setup-crescendo-group">
+            <button type="button" class="setup-opt selected" data-crescendo="false">
+              <strong>共鸣渐强 · 关闭</strong>
+              <span>不加入低语与圣所模块</span>
+            </button>
+            <button type="button" class="setup-opt" data-crescendo="true">
+              <strong>❖ 开启共鸣渐强</strong>
+              <span>10 张低语共栖牌 + 10 枚 4 层圣所板块</span>
+            </button>
+          </div>
+          <div class="setup-options-grid cols-2" id="setup-pulse-group">
+            <button type="button" class="setup-opt selected" data-pulse="false">
+              <strong>律动扩展 · 关闭</strong>
+              <span>标准双色栖息地（不可镜像）</span>
+            </button>
+            <button type="button" class="setup-opt" data-pulse="true">
+              <strong>♪ 开启律动扩展</strong>
+              <span>加入 10 张三色动物牌，并解锁构型镜像翻转</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -482,7 +526,17 @@
             <li><strong>动物计分：</strong>每张动物牌按当前已解锁的<strong>最高格数值</strong>计分（非累加）。</li>
             <li><strong>自然之灵：</strong>开局二选一，安置绿色方块后按卡面专属规则加分。</li>
             <li><strong>终局与破平：</strong>回合结束时若空格 <strong>≤ 2</strong> 或布袋不足以补满圆片盘，则本轮为终局轮（所有人打完同等回合）。总分高者胜，同分比<strong>动物方块数</strong>（不含自然之灵）。</li>
-            <li><strong>单人挑战：</strong>3 组圆片与 3 张牌，回合末弃掉未拿的 6 枚圆片重抽；若未拿牌可免费换 1 张公共牌。<strong>太阳评级：</strong>得分每达 40/70/90/110/130/140/150/160 分各 +1☀；版面修正（A面 +1☀，B面 +0☀）；自然之灵修正（基础模式 +2☀，群组计分类灵 +1☀，其余灵 +0☀）。</li>
+            <li><strong>单人挑战：</strong>3 组圆片与 3 张牌，回合末弃掉未拿的 6 枚圆片重抽；若未拿牌可免费换 1 张公共牌。<strong>太阳评级：</strong>得分每达 40/70/90/110/130/140/150/160 分各 +1☀；版面修正（A面 +1☀，其余 +0☀）；自然之灵修正（基础模式 +2☀，群组计分类灵 +1☀，其余灵 +0☀）。</li>
+          </ul>
+        </div>
+
+        <div class="rule-card rule-card-wide">
+          <h3>五、共鸣渐强（Crescendo）与律动（Pulse）扩展规则</h3>
+          <ul>
+            <li><strong>❖ 共鸣渐强 · C/D 新版图：</strong><strong>C 面环谷</strong>中央格禁放，建筑须邻接 <strong>≥4 种顶层颜色</strong>，每栋高达 <strong>8 分</strong>；<strong>D 面绿洲</strong>初始仅 6 格沃土，其余干旱格须邻接水域（蓝）完成灌溉后才可计分——沃土树木得 <strong>1 / 4 / 9 分</strong>，至少含 1 格沃土的田野组得 <strong>6 分</strong>，未灌溉的树木与田野得 0 分。</li>
+            <li><strong>❖ 共鸣渐强 · 低语生物（Whispers）：</strong>10 张低语牌（蘑菇、珊瑚、花卉、矿石）混入动物牌库，每张带 2 枚紫色低语方块。低语方块可与动物或自然之灵方块<strong>共栖同一六角格</strong>（每格至多 1 枚低语）：独居得 <strong>2 分</strong>，与动物/灵同格共栖得 <strong>5 分</strong>！</li>
+            <li><strong>❖ 共鸣渐强 · 圣所（Sanctuaries）：</strong>10 枚圣所板块翻开 3 枚（单人 2 枚），占用 4 张手牌上限（每回合限拿 1 枚）。持有未完成圣所时，可打破常规在单格逐层搭建其专属 <strong>4 层堆叠</strong>；建成后自动归档释放手牌槽，终局时周围每格匹配其双色之一的顶层圆片 <strong>+3 分</strong>，且可将同色动物牌的<strong>最后 1 枚方块</strong>免费安置于圣所中直接完成！</li>
+            <li><strong>♪ 律动扩展（Pulse）：</strong>10 张三色栖息地新动物牌（大熊猫、老虎、变色龙、骆驼、海鸥、食人鱼、美西螈、甲虫、牦牛、知更鸟）混入动物牌库，并解锁全牌库栖息地构型的<strong>镜像翻转</strong>匹配！</li>
           </ul>
         </div>
       </div>
@@ -544,16 +598,32 @@
                 <span class="online-hero-badge">2–4 人实时联机</span>
               </div>
               <div class="online-create-grid">
-                <div class="online-seg-group">
+                <div class="online-seg-group online-seg-wide">
                   <span class="online-seg-label">地图版面</span>
-                  <div class="online-seg-pills" id="online-create-side">
+                  <div class="online-seg-pills cols-4" id="online-create-side">
                     <button type="button" class="online-seg-btn selected" data-val="A">A · 河流</button>
                     <button type="button" class="online-seg-btn" data-val="B">B · 岛屿</button>
+                    <button type="button" class="online-seg-btn" data-val="C">C · 环谷</button>
+                    <button type="button" class="online-seg-btn" data-val="D">D · 绿洲</button>
                   </div>
                 </div>
                 <div class="online-seg-group">
-                  <span class="online-seg-label">自然之灵</span>
+                  <span class="online-seg-label">✧ 自然之灵</span>
                   <div class="online-seg-pills" id="online-create-spirits">
+                    <button type="button" class="online-seg-btn selected" data-val="false">关闭</button>
+                    <button type="button" class="online-seg-btn" data-val="true">开启</button>
+                  </div>
+                </div>
+                <div class="online-seg-group">
+                  <span class="online-seg-label">❖ 共鸣渐强</span>
+                  <div class="online-seg-pills" id="online-create-crescendo">
+                    <button type="button" class="online-seg-btn selected" data-val="false">关闭</button>
+                    <button type="button" class="online-seg-btn" data-val="true">开启</button>
+                  </div>
+                </div>
+                <div class="online-seg-group">
+                  <span class="online-seg-label">♪ 律动扩展</span>
+                  <div class="online-seg-pills" id="online-create-pulse">
                     <button type="button" class="online-seg-btn selected" data-val="false">关闭</button>
                     <button type="button" class="online-seg-btn" data-val="true">开启</button>
                   </div>
@@ -599,7 +669,7 @@
               </div>
               <div class="online-showcase-copy">
                 <strong>翠鸟栖林 · 筑山引水</strong>
-                <span>创房后可自由添加 AI 陪练或邀请好友同桌，支持 A/B 双面版图与自然之灵扩展。</span>
+                <span>创房后可自由添加 AI 陪练或邀请好友同桌，支持 A/B/C/D 四面版图与自然之灵、共鸣渐强、律动三大扩展。</span>
               </div>
             </div>
 

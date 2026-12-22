@@ -1181,3 +1181,27 @@ body.in-lobby-hub #new-game-modal { z-index: 110; }
 .online-seat-row:nth-child(3) .online-seat-idx{background-image:url(cards/h13.svg)}
 .online-seat-row:nth-child(4) .online-seat-idx{background-image:url(cards/h35.svg)}
 .online-seat-row.is-empty .online-seat-idx { background: #243b33; color: #f9df9a; }
+
+/* Expansion toggles in Online Create Room card */
+.online-create-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.online-seg-group.online-seg-wide {
+  grid-column: 1 / -1;
+}
+
+.online-seg-pills.cols-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 640px) {
+  .online-create-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .online-seg-pills.cols-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

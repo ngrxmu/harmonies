@@ -382,6 +382,8 @@ test('1. HELLO, nickname/chat sanitization, clientId privacy, and PING/PONG', fu
       count: 1,
       side: 'B',
       spirits: true,
+      crescendo: false,
+      pulse: false,
     });
     assert.ok(!JSON.stringify(lobbyMsgs[0]).includes(id1));
 

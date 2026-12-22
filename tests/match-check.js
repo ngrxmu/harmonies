@@ -76,8 +76,10 @@ function assertRoomShape(room, expectedMe, label) {
   assert.strictEqual(room.type, 'ROOM', `${label}: expected type ROOM`);
   assert(typeof room.code === 'string' && room.code.length > 0, `${label}: invalid room.code`);
   assert(['waiting', 'playing', 'finished'].includes(room.phase), `${label}: invalid phase ${room.phase}`);
-  assert(['A', 'B'].includes(room.side), `${label}: invalid side ${room.side}`);
+  assert(['A', 'B', 'C', 'D'].includes(room.side), `${label}: invalid side ${room.side}`);
   assert.strictEqual(typeof room.spirits, 'boolean', `${label}: spirits must be boolean`);
+  assert.strictEqual(typeof room.crescendo, 'boolean', `${label}: crescendo must be boolean`);
+  assert.strictEqual(typeof room.pulse, 'boolean', `${label}: pulse must be boolean`);
   assert.strictEqual(typeof room.private, 'boolean', `${label}: private must be boolean`);
   assert(Number.isInteger(room.host) && room.host >= 0, `${label}: host must be 0-based integer`);
   assert.strictEqual(room.me, expectedMe, `${label}: expected me=${expectedMe}, got ${room.me}`);

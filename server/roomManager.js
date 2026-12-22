@@ -61,6 +61,7 @@ function redactStateForSeat(state, viewerSeat) {
   copy.bag = new Array(state.bag.length).fill(null);
   copy.deck = new Array(state.deck.length).fill(null);
   copy.spirit_deck = new Array(state.spirit_deck.length).fill(null);
+  copy.sanctuary_deck = new Array((state.sanctuary_deck || []).length).fill(null);
   copy.discarded_cards = [];
 
   for (var i = 0; i < copy.players.length; i++) {
@@ -211,6 +212,8 @@ function createRoomManager(userOptions) {
         count: room.seats.length,
         side: room.side,
         spirits: room.spirits,
+        crescendo: room.crescendo,
+        pulse: room.pulse,
       });
     });
     return list;
@@ -243,6 +246,8 @@ function createRoomManager(userOptions) {
       phase: room.phase,
       side: room.side,
       spirits: room.spirits,
+      crescendo: room.crescendo,
+      pulse: room.pulse,
       private: room.private,
       host: room.host,
       me: viewerSeat,
@@ -631,9 +636,17 @@ function createRoomManager(userOptions) {
 
     var side = msg.side === undefined ? 'A' : msg.side;
     var spirits = msg.spirits === undefined ? false : msg.spirits;
+    var crescendo = msg.crescendo === undefined ? false : msg.crescendo;
+    var pulse = msg.pulse === undefined ? false : msg.pulse;
     var isPrivate = msg.private === undefined ? false : msg.private;
 
-    if ((side !== 'A' && side !== 'B') || typeof spirits !== 'boolean' || typeof isPrivate !== 'boolean') {
+    if (
+      ['A', 'B', 'C', 'D'].indexOf(side) === -1 ||
+      typeof spirits !== 'boolean' ||
+      typeof crescendo !== 'boolean' ||
+      typeof pulse !== 'boolean' ||
+      typeof isPrivate !== 'boolean'
+    ) {
       sendError(ws, '创建房间参数无效');
       return;
     }
@@ -645,6 +658,8 @@ function createRoomManager(userOptions) {
       phase: 'waiting',
       side: side,
       spirits: spirits,
+      crescendo: crescendo,
+      pulse: pulse,
       private: isPrivate,
       soloVsBot: false,
       host: 0,
@@ -808,6 +823,8 @@ function createRoomManager(userOptions) {
     room.state = E.newGame(room.seats.length, seed, {
       board_side: room.side,
       nature_spirits: room.spirits,
+      crescendo: room.crescendo,
+      pulse: room.pulse,
     });
     room.phase = 'playing';
     room.rev += 1;
@@ -825,6 +842,8 @@ function createRoomManager(userOptions) {
         room.side +
         '面' +
         (room.spirits ? ' · 自然之灵' : '') +
+        (room.crescendo ? ' · 共鸣渐强' : '') +
+        (room.pulse ? ' · 律动' : '') +
         '）',
       1
     );

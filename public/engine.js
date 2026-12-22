@@ -1,13 +1,22 @@
 /* Pure-JS deterministic Harmonies (自然和弦) rules engine.
- * Faithful port of src/agentbga/harmonies.py (libellud-2024-base-1.0).
+ * Supports Base Game (A/B), Nature's Spirits, Harmonies: Pulse (10 3-color cards + mirroring),
+ * and Harmonies: Crescendo (Whispers, Sanctuaries, Side C & Side D boards).
  * Works directly via <script src="engine.js"> and in Node.js (CommonJS).
  */
 (function (root) {
   'use strict';
 
+  var CARDS_MODULE =
+    typeof require === 'function' && !root.HARMONIES_CARDS
+      ? require('./cards.js')
+      : null;
   var CARDS_SOURCE =
-    root.HARMONIES_CARDS ||
-    (typeof require === 'function' ? require('./cards.js').CARDS : null);
+    root.HARMONIES_CARDS || (CARDS_MODULE ? CARDS_MODULE.CARDS : null);
+  var SANCTUARIES_SOURCE =
+    root.HARMONIES_SANCTUARIES ||
+    (CARDS_MODULE ? CARDS_MODULE.SANCTUARIES : null) ||
+    {};
+
   if (!CARDS_SOURCE) {
     throw new Error('HarmoniesEngine requires cards.js to be loaded first.');
   }
@@ -25,13 +34,14 @@
   };
 
   var COLORS = ['blue', 'gray', 'brown', 'green', 'yellow', 'red'];
+  var BOARD_SIDES = ['A', 'B', 'C', 'D'];
 
   var COLOR_META = {
     blue: {
       id: 'blue',
       name: '水域',
       short: '水',
-      stackTip: '仅可放空格（A面连成河流，B面分割岛屿）',
+      stackTip: '仅可放空格（A/C/D面连成河流，B面分割岛屿；D面可灌溉相邻干旱格）',
     },
     gray: {
       id: 'gray',
@@ -49,19 +59,58 @@
       id: 'green',
       name: '树冠',
       short: '树',
-      stackTip: '可放空格或1–2层树干上，形成1/2/3层树木（1/3/7分）',
+      stackTip: '可放空格或1–2层树干上，形成1/2/3层树木（A/B/C面1/3/7分，D面1/4/9分）',
     },
     yellow: {
       id: 'yellow',
       name: '田野',
       short: '田',
-      stackTip: '仅可放空格（至少2格相连为一组，每组5分）',
+      stackTip: '仅可放空格（至少2格相连为一组，A/B/C面5分，D面灌溉6分）',
     },
     red: {
       id: 'red',
       name: '建筑',
       short: '建',
-      stackTip: '可放空格或单层灰/棕/红上成2层建筑（邻接≥3种颜色得5分）',
+      stackTip: '可放空格或单层灰/棕/红上成2层建筑（A/B/D面邻≥3色得5分，C面邻≥4色得8分）',
+    },
+  };
+
+  var BOARD_SIDE_META = {
+    A: {
+      id: 'A',
+      name: 'A面 · 河流',
+      badge: 'A面 · 河流版图',
+      waterLabel: '河流',
+      waterIcon: '🌊',
+      expansion: 'base',
+      desc: '水域按最长连续河道长度计分（0/2/5/8/11/15，超6每格+4）',
+    },
+    B: {
+      id: 'B',
+      name: 'B面 · 岛屿',
+      badge: 'B面 · 岛屿版图',
+      waterLabel: '岛屿',
+      waterIcon: '🏝',
+      expansion: 'base',
+      desc: '每个被水域分隔的陆地区域各得 5 分',
+    },
+    C: {
+      id: 'C',
+      name: 'C面 · 环谷',
+      badge: 'C面 · 环谷版图（共鸣渐强）',
+      waterLabel: '河流',
+      waterIcon: '🌊',
+      expansion: 'crescendo',
+      desc: '中央格禁放；建筑须邻接 ≥4 种顶层颜色，每栋高达 8 分',
+    },
+    D: {
+      id: 'D',
+      name: 'D面 · 绿洲',
+      badge: 'D面 · 绿洲版图（共鸣渐强）',
+      waterLabel: '河流',
+      waterIcon: '🌊',
+      expansion: 'crescendo',
+      desc: '仅6格为初始沃土，其余干旱格须邻接水域灌溉；树木1/4/9分，田野6分',
     },
   };
 
@@ -96,6 +145,15 @@
       }
     }
   })();
+
+  // Side C blocked center cell: (q=2, r=1) -> index 11
+  var SIDE_C_BLOCKED_CELL = CELL_INDEX['2,1']; // 11
+  // Side D 6 initial ordinary (fertile) rim cells; other 17 cells start dry/arid until adjacent to water
+  var SIDE_D_ORDINARY_CELLS = [0, 4, 9, 13, 18, 22];
+  var SIDE_D_ORDINARY_SET = Object.create(null);
+  for (var odi = 0; odi < SIDE_D_ORDINARY_CELLS.length; odi++) {
+    SIDE_D_ORDINARY_SET[SIDE_D_ORDINARY_CELLS[odi]] = true;
+  }
 
   var AXIAL_DIRS = [
     [1, 0],
@@ -156,6 +214,63 @@
     return JSON.parse(JSON.stringify(state));
   }
 
+  function isBlockedCell(cellIdx, boardSide) {
+    return boardSide === 'C' && cellIdx === SIDE_C_BLOCKED_CELL;
+  }
+
+  function isInitialOrdinaryCell(cellIdx, boardSide) {
+    if (boardSide !== 'D') return true;
+    return !!SIDE_D_ORDINARY_SET[cellIdx];
+  }
+
+  function isCellIrrigated(cellIdx, board, boardSide) {
+    if (boardSide !== 'D') return true;
+    if (SIDE_D_ORDINARY_SET[cellIdx]) return true;
+    var nbs = NEIGHBORS[cellIdx];
+    for (var i = 0; i < nbs.length; i++) {
+      var st = board[nbs[i]];
+      if (st && st.length > 0 && st[st.length - 1] === 'blue') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function sanctuaryCellMap(player) {
+    var map = Object.create(null);
+    var list = player && player.sanctuaries ? player.sanctuaries : [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].completed && list[i].cell !== null && list[i].cell !== undefined) {
+        map[list[i].cell] = list[i];
+      }
+    }
+    return map;
+  }
+
+  function isSanctuaryCell(player, cellIdx) {
+    var list = player && player.sanctuaries ? player.sanctuaries : [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].completed && list[i].cell === cellIdx) return true;
+    }
+    return false;
+  }
+
+  function matchesPrefix(stack, targetStack) {
+    if (stack.length > targetStack.length) return false;
+    for (var i = 0; i < stack.length; i++) {
+      if (stack[i] !== targetStack[i]) return false;
+    }
+    return true;
+  }
+
+  function matchesExactStack(stack, targetStack) {
+    if (stack.length !== targetStack.length) return false;
+    for (var i = 0; i < stack.length; i++) {
+      if (stack[i] !== targetStack[i]) return false;
+    }
+    return true;
+  }
+
   function canStack(stack, color, cube) {
     if (cube !== null && cube !== undefined) return false;
     if (COLORS.indexOf(color) === -1) return false;
@@ -185,6 +300,31 @@
     return false;
   }
 
+  function matchingIncompleteSanctuaryForStep(player, stack, color) {
+    var list = player && player.sanctuaries ? player.sanctuaries : [];
+    for (var i = 0; i < list.length; i++) {
+      var entry = list[i];
+      if (entry.completed) continue;
+      var def = SANCTUARIES_SOURCE[entry.id];
+      if (!def) continue;
+      if (stack.length < def.stack.length && def.stack[stack.length] === color && matchesPrefix(stack, def.stack)) {
+        return entry;
+      }
+    }
+    return null;
+  }
+
+  function canStackForPlayer(player, cellIdx, color, boardSide) {
+    if (isBlockedCell(cellIdx, boardSide)) return false;
+    if (player.cubes[cellIdx] !== null) return false;
+    if (player.whisper_cubes && player.whisper_cubes[cellIdx] !== null) return false;
+    if (isSanctuaryCell(player, cellIdx)) return false;
+    var stack = player.board[cellIdx];
+    if (canStack(stack, color, null)) return true;
+    if (matchingIncompleteSanctuaryForStep(player, stack, color)) return true;
+    return false;
+  }
+
   function rotateAxial(q, r, rotation) {
     var cq = q;
     var cr = r;
@@ -197,15 +337,23 @@
     return [cq, cr];
   }
 
+  function mirrorAxial(q, r) {
+    return [q, -q - r];
+  }
+
   var _patternCache = Object.create(null);
 
   function clearPatternCache() {
     _patternCache = Object.create(null);
   }
 
-  function patternPlacements(cardId, cardOverride) {
-    if (!cardOverride && _patternCache[cardId]) {
-      return _patternCache[cardId];
+  function patternPlacements(cardId, cardOverride, options) {
+    var opts = options || {};
+    var allowMirror = !!opts.allowMirror;
+    var blockCenter = opts.boardSide === 'C';
+    var cacheKey = cardId + '|' + (allowMirror ? 'M' : 'R') + '|' + (blockCenter ? 'C' : 'N');
+    if (!cardOverride && _patternCache[cacheKey]) {
+      return _patternCache[cacheKey];
     }
     var card = cardOverride || CARDS_SOURCE[cardId];
     var pattern = card.pattern;
@@ -218,31 +366,47 @@
     }
     var seen = Object.create(null);
     var found = [];
+    var mirrorModes = allowMirror ? [false, true] : [false];
 
-    for (var rot = 0; rot < 6; rot++) {
-      var offsets = [];
-      for (var s = 0; s < pattern.length; s++) {
-        offsets.push(rotateAxial(pattern[s].q, pattern[s].r, rot));
-      }
-      for (var ci = 0; ci < CELLS.length; ci++) {
-        var oq = CELLS[ci].q;
-        var or = CELLS[ci].r;
-        var cells = [];
-        var ok = true;
-        for (var k = 0; k < offsets.length; k++) {
-          var key = oq + offsets[k][0] + ',' + (or + offsets[k][1]);
-          if (!Object.prototype.hasOwnProperty.call(CELL_INDEX, key)) {
-            ok = false;
-            break;
+    for (var mi = 0; mi < mirrorModes.length; mi++) {
+      var doMirror = mirrorModes[mi];
+      for (var rot = 0; rot < 6; rot++) {
+        var offsets = [];
+        for (var s = 0; s < pattern.length; s++) {
+          var pq = pattern[s].q;
+          var pr = pattern[s].r;
+          if (doMirror) {
+            var mp = mirrorAxial(pq, pr);
+            pq = mp[0];
+            pr = mp[1];
           }
-          cells.push(CELL_INDEX[key]);
+          offsets.push(rotateAxial(pq, pr, rot));
         }
-        if (ok) {
-          var targetCell = cells[targetIdx];
-          var dedupKey = targetCell + '|' + cells.join(',');
-          if (!seen[dedupKey]) {
-            seen[dedupKey] = true;
-            found.push({ target: targetCell, cells: cells });
+        for (var ci = 0; ci < CELLS.length; ci++) {
+          var oq = CELLS[ci].q;
+          var or = CELLS[ci].r;
+          var cells = [];
+          var ok = true;
+          for (var k = 0; k < offsets.length; k++) {
+            var key = oq + offsets[k][0] + ',' + (or + offsets[k][1]);
+            if (!Object.prototype.hasOwnProperty.call(CELL_INDEX, key)) {
+              ok = false;
+              break;
+            }
+            var cIdx = CELL_INDEX[key];
+            if (blockCenter && cIdx === SIDE_C_BLOCKED_CELL) {
+              ok = false;
+              break;
+            }
+            cells.push(cIdx);
+          }
+          if (ok) {
+            var targetCell = cells[targetIdx];
+            var dedupKey = targetCell + '|' + cells.join(',');
+            if (!seen[dedupKey]) {
+              seen[dedupKey] = true;
+              found.push({ target: targetCell, cells: cells });
+            }
           }
         }
       }
@@ -258,7 +422,7 @@
     });
 
     if (!cardOverride) {
-      _patternCache[cardId] = found;
+      _patternCache[cacheKey] = found;
     }
     return found;
   }
@@ -278,14 +442,22 @@
     return true;
   }
 
-  function matchingHabitatPlacements(player, cardId, cardOverride) {
+  function matchingHabitatPlacements(player, cardId, cardOverride, options) {
     var card = cardOverride || CARDS_SOURCE[cardId];
     var pattern = card.pattern;
-    var placements = patternPlacements(cardId, cardOverride);
+    var isWhisper = !!card.whisper;
+    var placements = patternPlacements(cardId, cardOverride, options);
+    var sMap = sanctuaryCellMap(player);
+    var whisperArr = player.whisper_cubes || null;
     var out = [];
     for (var i = 0; i < placements.length; i++) {
       var p = placements[i];
-      if (player.cubes[p.target] !== null) continue;
+      if (sMap[p.target]) continue;
+      if (isWhisper) {
+        if (whisperArr && whisperArr[p.target] !== null) continue;
+      } else {
+        if (player.cubes[p.target] !== null) continue;
+      }
       var matchAll = true;
       for (var k = 0; k < pattern.length; k++) {
         if (!matchesStack(player.board[p.cells[k]], pattern[k].stack)) {
@@ -300,8 +472,8 @@
     return out;
   }
 
-  function animalTargets(player, cardId, cardOverride) {
-    var matches = matchingHabitatPlacements(player, cardId, cardOverride);
+  function animalTargets(player, cardId, cardOverride, options) {
+    var matches = matchingHabitatPlacements(player, cardId, cardOverride, options);
     var seen = Object.create(null);
     var targets = [];
     for (var i = 0; i < matches.length; i++) {
@@ -317,11 +489,41 @@
     return targets;
   }
 
+  function sanctuaryAnimalTargets(player, cardId) {
+    var def = CARDS_SOURCE[cardId];
+    if (!def || def.spirit || def.whisper) return [];
+    var cardEntry = null;
+    for (var i = 0; i < player.cards.length; i++) {
+      if (player.cards[i].id === cardId) {
+        cardEntry = player.cards[i];
+        break;
+      }
+    }
+    if (!cardEntry || cardEntry.placed !== def.points.length - 1) return [];
+    var list = player.sanctuaries || [];
+    var out = [];
+    for (var j = 0; j < list.length; j++) {
+      var s = list[j];
+      if (!s.completed) continue;
+      var sDef = SANCTUARIES_SOURCE[s.id];
+      if (sDef && sDef.bonusColors.indexOf(def.theme) !== -1) {
+        out.push(s.id);
+      }
+    }
+    return out;
+  }
+
   function incompleteCount(player) {
     var count = 0;
     for (var i = 0; i < player.cards.length; i++) {
       var c = player.cards[i];
       if (c.placed < CARDS_SOURCE[c.id].points.length) {
+        count++;
+      }
+    }
+    var sancts = player.sanctuaries || [];
+    for (var s = 0; s < sancts.length; s++) {
+      if (!sancts[s].completed) {
         count++;
       }
     }
@@ -432,10 +634,31 @@
   }
 
   var HEIGHT_SCORE = [0, 1, 3, 7];
+  var HEIGHT_SCORE_D = [0, 1, 4, 9];
   var RIVER_SCORE = [0, 0, 2, 5, 8, 11, 15];
+
+  function sanctuarySingleScore(player, sanctuaryEntry) {
+    if (!sanctuaryEntry || !sanctuaryEntry.completed || sanctuaryEntry.cell === null) return 0;
+    var sDef = SANCTUARIES_SOURCE[sanctuaryEntry.id];
+    if (!sDef) return 0;
+    var bonus = sDef.bonusColors;
+    var nbs = NEIGHBORS[sanctuaryEntry.cell];
+    var score = 0;
+    for (var i = 0; i < nbs.length; i++) {
+      var nbStack = player.board[nbs[i]];
+      if (nbStack && nbStack.length > 0) {
+        var top = nbStack[nbStack.length - 1];
+        if (top === bonus[0] || top === bonus[1]) {
+          score += 3;
+        }
+      }
+    }
+    return score;
+  }
 
   function scoreBreakdown(player, boardSide) {
     var board = player.board;
+    var sMap = sanctuaryCellMap(player);
     var features = {
       blue: [],
       gray: [],
@@ -449,74 +672,112 @@
       blue: Object.create(null),
       gray: Object.create(null),
     };
+    var topColors = new Array(CELLS.length);
 
     var i, j, stack, top;
     for (i = 0; i < CELLS.length; i++) {
+      if (isBlockedCell(i, boardSide)) {
+        topColors[i] = null;
+        continue;
+      }
       stack = board[i];
       if (stack.length > 0) {
         top = stack[stack.length - 1];
-        features[top].push(i);
-        if (top === 'blue') featureSets.blue[i] = true;
-        if (top === 'gray') featureSets.gray[i] = true;
-        if (top === 'red' && stack.length === 2) {
-          features.building.push(i);
+        topColors[i] = top;
+        if (!sMap[i]) {
+          // Only valid non-sanctuary stacks score as normal landscape features
+          features[top].push(i);
+          if (top === 'blue') featureSets.blue[i] = true;
+          if (top === 'gray') featureSets.gray[i] = true;
+          if (top === 'red' && stack.length === 2) {
+            features.building.push(i);
+          }
         }
+      } else {
+        topColors[i] = null;
       }
     }
 
-    // Trees
+    // Trees (Side D: 1/4/9 on ordinary/irrigated spaces, 0 on dry; A/B/C: 1/3/7)
     var treesScore = 0;
+    var treeTable = boardSide === 'D' ? HEIGHT_SCORE_D : HEIGHT_SCORE;
     for (i = 0; i < features.green.length; i++) {
-      treesScore += HEIGHT_SCORE[board[features.green[i]].length];
+      var tCell = features.green[i];
+      if (boardSide === 'D' && !isCellIrrigated(tCell, board, 'D')) continue;
+      var tLen = board[tCell].length;
+      if (tLen >= 1 && tLen <= 3) {
+        treesScore += treeTable[tLen];
+      }
     }
 
-    // Mountains (must be adjacent to at least one other mountain)
+    // Mountains (must be adjacent to at least one other space with gray top token)
     var mountainsScore = 0;
     for (i = 0; i < features.gray.length; i++) {
       var mCell = features.gray[i];
       var mNbs = NEIGHBORS[mCell];
       var hasAdjMountain = false;
       for (j = 0; j < mNbs.length; j++) {
-        if (featureSets.gray[mNbs[j]]) {
+        if (topColors[mNbs[j]] === 'gray') {
           hasAdjMountain = true;
           break;
         }
       }
       if (hasAdjMountain) {
-        mountainsScore += HEIGHT_SCORE[board[mCell].length];
+        var mLen = board[mCell].length;
+        if (mLen >= 1 && mLen <= 3) {
+          mountainsScore += HEIGHT_SCORE[mLen];
+        }
       }
     }
 
-    // Fields (each connected yellow group of size >= 2 scores 5)
+    // Fields (each connected yellow group of size >= 2 scores 5; Side D scores 6 if >= 1 cell is irrigated)
     var yellowGroups = connectedGroups(features.yellow);
     var fieldsScore = 0;
     for (i = 0; i < yellowGroups.length; i++) {
-      if (yellowGroups[i].length >= 2) fieldsScore += 5;
+      var grp = yellowGroups[i];
+      if (grp.length < 2) continue;
+      if (boardSide === 'D') {
+        var irrigated = false;
+        for (j = 0; j < grp.length; j++) {
+          if (isCellIrrigated(grp[j], board, 'D')) {
+            irrigated = true;
+            break;
+          }
+        }
+        if (irrigated) fieldsScore += 6;
+      } else {
+        fieldsScore += 5;
+      }
     }
 
-    // Buildings (2-high red adjacent to >= 3 distinct top colors scores 5)
+    // Buildings (A/B/D: 2-high red adjacent to >= 3 distinct top colors -> 5; Side C: >= 4 distinct -> 8)
     var buildingsScore = 0;
+    var buildingReqColors = boardSide === 'C' ? 4 : 3;
+    var buildingPts = boardSide === 'C' ? 8 : 5;
     for (i = 0; i < features.building.length; i++) {
       var bCell = features.building[i];
       var bNbs = NEIGHBORS[bCell];
       var distinct = Object.create(null);
       var distinctCount = 0;
       for (j = 0; j < bNbs.length; j++) {
-        var nbStack = board[bNbs[j]];
-        if (nbStack.length > 0) {
-          var nbTop = nbStack[nbStack.length - 1];
-          if (!distinct[nbTop]) {
-            distinct[nbTop] = true;
-            distinctCount++;
-          }
+        var nbTop = topColors[bNbs[j]];
+        if (nbTop && !distinct[nbTop]) {
+          distinct[nbTop] = true;
+          distinctCount++;
         }
       }
-      if (distinctCount >= 3) buildingsScore += 5;
+      if (distinctCount >= buildingReqColors) buildingsScore += buildingPts;
     }
 
-    // Water (Side A: longest shortest path in water; Side B: 5 per connected non-water region)
+    // Water (Side B: 5 per connected non-water region; Sides A/C/D: longest shortest path in water)
     var waterScore = 0;
-    if (boardSide === 'A') {
+    if (boardSide === 'B') {
+      var nonWater = [];
+      for (i = 0; i < CELLS.length; i++) {
+        if (!isBlockedCell(i, boardSide) && !featureSets.blue[i]) nonWater.push(i);
+      }
+      waterScore = 5 * connectedGroups(nonWater).length;
+    } else {
       var water = features.blue;
       var adj = Object.create(null);
       for (i = 0; i < water.length; i++) {
@@ -540,12 +801,6 @@
       waterScore =
         RIVER_SCORE[Math.min(6, riverLength)] +
         4 * Math.max(0, riverLength - 6);
-    } else {
-      var nonWater = [];
-      for (i = 0; i < CELLS.length; i++) {
-        if (!featureSets.blue[i]) nonWater.push(i);
-      }
-      waterScore = 5 * connectedGroups(nonWater).length;
     }
 
     // Animals and Spirits
@@ -557,9 +812,27 @@
         var def = CARDS_SOURCE[cardState.id];
         if (def.spirit) {
           spiritsScore += spiritScore(cardState.id, board, features);
-        } else {
+        } else if (!def.whisper) {
           animalsScore += def.points[cardState.placed - 1];
         }
+      }
+    }
+
+    // Whispers (2 pts alone, 5 pts sharing a space with an Animal or Nature's Spirit cube)
+    var whispersScore = 0;
+    var whisperArr = player.whisper_cubes || [];
+    for (i = 0; i < whisperArr.length; i++) {
+      if (whisperArr[i] !== null && whisperArr[i] !== undefined) {
+        whispersScore += player.cubes[i] !== null ? 5 : 2;
+      }
+    }
+
+    // Completed Sanctuaries (3 pts per adjacent top token matching either bonus color)
+    var sanctuariesScore = 0;
+    var sancts = player.sanctuaries || [];
+    for (i = 0; i < sancts.length; i++) {
+      if (sancts[i].completed) {
+        sanctuariesScore += sanctuarySingleScore(player, sancts[i]);
       }
     }
 
@@ -570,7 +843,9 @@
       buildingsScore +
       waterScore +
       animalsScore +
-      spiritsScore;
+      spiritsScore +
+      whispersScore +
+      sanctuariesScore;
 
     return {
       trees: treesScore,
@@ -580,6 +855,8 @@
       water: waterScore,
       animals: animalsScore,
       spirits: spiritsScore,
+      whispers: whispersScore,
+      sanctuaries: sanctuariesScore,
       total: total,
     };
   }
@@ -597,8 +874,14 @@
     var count = 0;
     for (var i = 0; i < player.cubes.length; i++) {
       var c = player.cubes[i];
-      if (c !== null && !CARDS_SOURCE[c].spirit) {
+      if (c !== null && !CARDS_SOURCE[c].spirit && !CARDS_SOURCE[c].whisper) {
         count++;
+      }
+    }
+    var sancts = player.sanctuaries || [];
+    for (var s = 0; s < sancts.length; s++) {
+      if (sancts[s].animals) {
+        count += sancts[s].animals.length;
       }
     }
     return count;
@@ -713,29 +996,63 @@
       var color = COLORS[i];
       if (state.pending_tokens.indexOf(color) !== -1) {
         for (j = 0; j < player.board.length; j++) {
-          if (canStack(player.board[j], color, player.cubes[j])) {
+          if (canStackForPlayer(player, j, color, state.board_side)) {
             actions.push({ type: 'place_token', color: color, cell: j });
           }
         }
       }
     }
 
-    if (!state.took_card && incompleteCount(player) < 4) {
+    var incomplete = incompleteCount(player);
+
+    if (!state.took_card && incomplete < 4) {
       for (i = 0; i < state.market.length; i++) {
         actions.push({ type: 'take_animal', card_id: state.market[i] });
       }
     }
 
+    if (
+      state.crescendo &&
+      !state.took_sanctuary &&
+      incomplete < 4 &&
+      state.sanctuary_market &&
+      state.sanctuary_market.length > 0
+    ) {
+      for (i = 0; i < state.sanctuary_market.length; i++) {
+        actions.push({
+          type: 'take_sanctuary',
+          sanctuary_id: state.sanctuary_market[i],
+        });
+      }
+    }
+
+    var matchOpts = {
+      allowMirror: !!state.pulse,
+      boardSide: state.board_side,
+    };
+
     for (i = 0; i < player.cards.length; i++) {
       var cardState = player.cards[i];
-      if (cardState.placed < CARDS_SOURCE[cardState.id].points.length) {
-        var targets = animalTargets(player, cardState.id);
+      var def = CARDS_SOURCE[cardState.id];
+      if (cardState.placed < def.points.length) {
+        var targets = animalTargets(player, cardState.id, null, matchOpts);
         for (j = 0; j < targets.length; j++) {
           actions.push({
             type: 'place_animal',
             card_id: cardState.id,
             cell: targets[j],
           });
+        }
+        // Completed Sanctuary final-cube hosting
+        if (state.crescendo && !def.spirit && !def.whisper && cardState.placed === def.points.length - 1) {
+          var sTargets = sanctuaryAnimalTargets(player, cardState.id);
+          for (j = 0; j < sTargets.length; j++) {
+            actions.push({
+              type: 'place_animal_sanctuary',
+              card_id: cardState.id,
+              sanctuary_id: sTargets[j],
+            });
+          }
         }
       }
     }
@@ -774,29 +1091,61 @@
     return true;
   }
 
+  function expectedActiveCardIds(pulse, crescendo) {
+    var allCardIds = Object.keys(CARDS_SOURCE).sort();
+    var out = [];
+    for (var i = 0; i < allCardIds.length; i++) {
+      var id = allCardIds[i];
+      var def = CARDS_SOURCE[id];
+      var exp = def.expansion || (def.spirit ? 'spirits' : 'base');
+      if (exp === 'base' || exp === 'spirits') {
+        out.push(id);
+      } else if (exp === 'pulse' && pulse) {
+        out.push(id);
+      } else if (exp === 'crescendo' && crescendo) {
+        out.push(id);
+      }
+    }
+    return out;
+  }
+
   function newGame(players, seed, config) {
     var cfg = config === undefined || config === null ? {} : config;
     if (!isStrictInt(players) || players < 1 || players > 4) {
       throw new RuleError('Harmonies requires 1 to 4 players');
     }
     if (typeof cfg !== 'object' || Array.isArray(cfg)) {
-      throw new RuleError('supported setup options: board_side, nature_spirits');
+      throw new RuleError(
+        'supported setup options: board_side, nature_spirits, crescendo, pulse'
+      );
     }
     var cfgKeys = Object.keys(cfg);
     for (var i = 0; i < cfgKeys.length; i++) {
-      if (cfgKeys[i] !== 'board_side' && cfgKeys[i] !== 'nature_spirits') {
-        throw new RuleError('supported setup options: board_side, nature_spirits');
+      var ck = cfgKeys[i];
+      if (
+        ck !== 'board_side' &&
+        ck !== 'nature_spirits' &&
+        ck !== 'crescendo' &&
+        ck !== 'pulse'
+      ) {
+        throw new RuleError(
+          'supported setup options: board_side, nature_spirits, crescendo, pulse'
+        );
       }
     }
     var side = cfg.board_side === undefined ? 'A' : cfg.board_side;
     var spirits = cfg.nature_spirits === undefined ? false : cfg.nature_spirits;
+    var crescendo = cfg.crescendo === undefined ? false : cfg.crescendo;
+    var pulse = cfg.pulse === undefined ? false : cfg.pulse;
     if (
-      (side !== 'A' && side !== 'B') ||
+      BOARD_SIDES.indexOf(side) === -1 ||
       typeof spirits !== 'boolean' ||
+      typeof crescendo !== 'boolean' ||
+      typeof pulse !== 'boolean' ||
       !isStrictInt(seed)
     ) {
       throw new RuleError(
-        'board_side must be A/B, nature_spirits a boolean, seed an integer'
+        'board_side must be A/B/C/D, expansions booleans, seed an integer'
       );
     }
 
@@ -808,11 +1157,12 @@
         bag.push(color);
       }
     }
-    var allCardIds = Object.keys(CARDS_SOURCE).sort();
+
+    var activeIds = expectedActiveCardIds(pulse, crescendo);
     var deck = [];
     var spiritDeck = [];
-    for (var k = 0; k < allCardIds.length; k++) {
-      var id = allCardIds[k];
+    for (var k = 0; k < activeIds.length; k++) {
+      var id = activeIds[k];
       if (CARDS_SOURCE[id].spirit) {
         spiritDeck.push(id);
       } else {
@@ -823,6 +1173,17 @@
     shuffleInPlace(bag, rng);
     shuffleInPlace(deck, rng);
     shuffleInPlace(spiritDeck, rng);
+
+    var sanctuaryDeck = [];
+    var sanctuaryMarket = [];
+    if (crescendo) {
+      sanctuaryDeck = Object.keys(SANCTUARIES_SOURCE).sort();
+      shuffleInPlace(sanctuaryDeck, rng);
+      var sMarketSize = players === 1 ? 2 : 3;
+      for (var sm = 0; sm < sMarketSize && sanctuaryDeck.length > 0; sm++) {
+        sanctuaryMarket.push(sanctuaryDeck.pop());
+      }
+    }
 
     var size = players === 1 ? 3 : 5;
     var tokenGroups = [];
@@ -838,15 +1199,19 @@
     for (var seat = 0; seat < players; seat++) {
       var board = [];
       var cubes = [];
+      var whisperCubes = [];
       for (var cIdx = 0; cIdx < CELLS.length; cIdx++) {
         board.push([]);
         cubes.push(null);
+        whisperCubes.push(null);
       }
       playerObjs.push({
         seat: seat,
         board: board,
         cubes: cubes,
+        whisper_cubes: whisperCubes,
         cards: [],
+        sanctuaries: [],
         spirit_choices: spirits ? [spiritDeck.pop(), spiritDeck.pop()] : [],
         turns: 0,
         score: 0,
@@ -860,6 +1225,8 @@
       player_count: players,
       board_side: side,
       nature_spirits: spirits,
+      crescendo: crescendo,
+      pulse: pulse,
       status: 'active',
       phase: 'turn',
       active_seat: 0,
@@ -875,9 +1242,12 @@
       discarded_cards: [],
       token_groups: tokenGroups,
       market: market,
+      sanctuary_deck: sanctuaryDeck,
+      sanctuary_market: sanctuaryMarket,
       pending_tokens: [],
       taken_group: null,
       took_card: false,
+      took_sanctuary: false,
       players: playerObjs,
     };
 
@@ -886,15 +1256,21 @@
     return state;
   }
 
+  function emptySpacesCount(player, boardSide) {
+    var empty = 0;
+    for (var i = 0; i < player.board.length; i++) {
+      if (isBlockedCell(i, boardSide)) continue;
+      if (player.board[i].length === 0) empty++;
+    }
+    return empty;
+  }
+
   function endTurnInternal(state, action, events) {
     var player = state.players[state.active_seat];
     player.turns += 1;
     state.completed_turns += 1;
 
-    var emptyCount = 0;
-    for (var i = 0; i < player.board.length; i++) {
-      if (player.board[i].length === 0) emptyCount++;
-    }
+    var emptyCount = emptySpacesCount(player, state.board_side);
     if (emptyCount <= 2 && state.final_round === null) {
       state.final_round = state.round;
       state.end_reason = 'board_full';
@@ -935,6 +1311,13 @@
       state.market.push(state.deck.pop());
     }
 
+    if (state.crescendo) {
+      var sMarketSize = state.player_count === 1 ? 2 : 3;
+      while (state.sanctuary_market.length < sMarketSize && state.sanctuary_deck.length > 0) {
+        state.sanctuary_market.push(state.sanctuary_deck.pop());
+      }
+    }
+
     events.push({
       type: 'harmonies_turn_ended',
       seat: player.seat,
@@ -944,6 +1327,7 @@
 
     state.taken_group = null;
     state.took_card = false;
+    state.took_sanctuary = false;
 
     if (state.active_seat === state.player_count - 1) {
       if (state.final_round !== null) {
@@ -999,17 +1383,69 @@
       var pIdx = result.pending_tokens.indexOf(canonical.color);
       result.pending_tokens.splice(pIdx, 1);
       player.board[canonical.cell].push(canonical.color);
+      // Check automatic completion of an owned incomplete Sanctuary on height 4
+      if (player.board[canonical.cell].length === 4 && player.sanctuaries) {
+        for (var si = 0; si < player.sanctuaries.length; si++) {
+          var sEntry = player.sanctuaries[si];
+          if (sEntry.completed) continue;
+          var sDef = SANCTUARIES_SOURCE[sEntry.id];
+          if (sDef && matchesExactStack(player.board[canonical.cell], sDef.stack)) {
+            sEntry.completed = true;
+            sEntry.cell = canonical.cell;
+            events.push({
+              type: 'harmonies_sanctuary_completed',
+              seat: seat,
+              sanctuary_id: sEntry.id,
+              cell: canonical.cell,
+            });
+            break;
+          }
+        }
+      }
     } else if (kind === 'take_animal') {
       var mIdx = result.market.indexOf(canonical.card_id);
       result.market.splice(mIdx, 1);
       player.cards.push({ id: canonical.card_id, placed: 0 });
       result.took_card = true;
+    } else if (kind === 'take_sanctuary') {
+      var smIdx = result.sanctuary_market.indexOf(canonical.sanctuary_id);
+      result.sanctuary_market.splice(smIdx, 1);
+      player.sanctuaries.push({
+        id: canonical.sanctuary_id,
+        completed: false,
+        cell: null,
+        animals: [],
+      });
+      result.took_sanctuary = true;
     } else if (kind === 'place_animal') {
       var cardId = canonical.card_id;
-      player.cubes[canonical.cell] = cardId;
+      var def = CARDS_SOURCE[cardId];
+      if (def.whisper) {
+        if (!player.whisper_cubes) {
+          player.whisper_cubes = new Array(CELLS.length).fill(null);
+        }
+        player.whisper_cubes[canonical.cell] = cardId;
+      } else {
+        player.cubes[canonical.cell] = cardId;
+      }
       for (var c = 0; c < player.cards.length; c++) {
         if (player.cards[c].id === cardId) {
           player.cards[c].placed += 1;
+          break;
+        }
+      }
+    } else if (kind === 'place_animal_sanctuary') {
+      var aCardId = canonical.card_id;
+      var targetSanctId = canonical.sanctuary_id;
+      for (var sc = 0; sc < player.cards.length; sc++) {
+        if (player.cards[sc].id === aCardId) {
+          player.cards[sc].placed += 1;
+          break;
+        }
+      }
+      for (var ss = 0; ss < player.sanctuaries.length; ss++) {
+        if (player.sanctuaries[ss].id === targetSanctId) {
+          player.sanctuaries[ss].animals.push(aCardId);
           break;
         }
       }
@@ -1033,6 +1469,36 @@
     return { state: result, events: events };
   }
 
+  function isValidPlayerStack(player, cellIdx, stack, boardSide) {
+    if (isBlockedCell(cellIdx, boardSide)) {
+      return stack.length === 0;
+    }
+    if (stack.length === 0) return true;
+    // Check standard base stacking
+    var baseOk = true;
+    for (var h = 0; h < stack.length; h++) {
+      if (!canStack(stack.slice(0, h), stack[h], null)) {
+        baseOk = false;
+        break;
+      }
+    }
+    if (baseOk) return true;
+    // Otherwise must be a valid sanctuary stack (completed on this cell or prefix of an owned sanctuary)
+    var sancts = player.sanctuaries || [];
+    for (var i = 0; i < sancts.length; i++) {
+      var sEntry = sancts[i];
+      var sDef = SANCTUARIES_SOURCE[sEntry.id];
+      if (!sDef) continue;
+      if (sEntry.completed && sEntry.cell === cellIdx && matchesExactStack(stack, sDef.stack)) {
+        return true;
+      }
+      if (!sEntry.completed && stack.length < 4 && matchesPrefix(stack, sDef.stack)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function validateState(state) {
     if (
       state.schema_version !== SCHEMA_VERSION ||
@@ -1044,8 +1510,10 @@
     if (!isStrictInt(count) || count < 1 || count > 4 || state.players.length !== count) {
       throw new Error('invalid player count');
     }
+    var crescendo = !!state.crescendo;
+    var pulse = !!state.pulse;
     if (
-      (state.board_side !== 'A' && state.board_side !== 'B') ||
+      BOARD_SIDES.indexOf(state.board_side) === -1 ||
       typeof state.nature_spirits !== 'boolean'
     ) {
       throw new Error('invalid setup options');
@@ -1127,6 +1595,18 @@
     countCards(state.spirit_deck);
     countCards(state.discarded_cards);
 
+    var sanctuaryCounter = Object.create(null);
+    function countSanctuaries(arr) {
+      if (!arr) return;
+      for (var i = 0; i < arr.length; i++) {
+        var sid = arr[i];
+        if (!SANCTUARIES_SOURCE[sid]) throw new Error('unknown sanctuary: ' + sid);
+        sanctuaryCounter[sid] = (sanctuaryCounter[sid] || 0) + 1;
+      }
+    }
+    countSanctuaries(state.sanctuary_deck);
+    countSanctuaries(state.sanctuary_market);
+
     var totalTurns = 0;
     var turnsSet = Object.create(null);
 
@@ -1150,21 +1630,49 @@
       }
 
       var cubeCounts = Object.create(null);
+      var whisperArr = player.whisper_cubes || [];
       for (var cellIdx = 0; cellIdx < CELLS.length; cellIdx++) {
         var stack = player.board[cellIdx];
         var cube = player.cubes[cellIdx];
-        for (var h = 0; h < stack.length; h++) {
-          if (!canStack(stack.slice(0, h), stack[h], null)) {
-            throw new Error('invalid token stack');
-          }
+        var wCube = whisperArr[cellIdx] !== undefined ? whisperArr[cellIdx] : null;
+        if (!isValidPlayerStack(player, cellIdx, stack, state.board_side)) {
+          throw new Error('invalid token stack');
         }
         if (cube !== null) {
-          if (stack.length === 0 || !owned[cube]) {
+          if (stack.length === 0 || !owned[cube] || CARDS_SOURCE[cube].whisper) {
             throw new Error('invalid animal cube');
           }
           cubeCounts[cube] = (cubeCounts[cube] || 0) + 1;
         }
+        if (wCube !== null) {
+          if (stack.length === 0 || !owned[wCube] || !CARDS_SOURCE[wCube].whisper) {
+            throw new Error('invalid whisper cube');
+          }
+          cubeCounts[wCube] = (cubeCounts[wCube] || 0) + 1;
+        }
         countTokens(stack);
+      }
+
+      var sancts = player.sanctuaries || [];
+      for (var si = 0; si < sancts.length; si++) {
+        var sEntry = sancts[si];
+        countSanctuaries([sEntry.id]);
+        if (sEntry.completed) {
+          if (
+            !isStrictInt(sEntry.cell) ||
+            sEntry.cell < 0 ||
+            sEntry.cell >= CELLS.length ||
+            !matchesExactStack(player.board[sEntry.cell], SANCTUARIES_SOURCE[sEntry.id].stack)
+          ) {
+            throw new Error('invalid completed sanctuary');
+          }
+        }
+        var sAnimals = sEntry.animals || [];
+        for (var sa = 0; sa < sAnimals.length; sa++) {
+          var aId = sAnimals[sa];
+          if (!owned[aId]) throw new Error('invalid sanctuary animal');
+          cubeCounts[aId] = (cubeCounts[aId] || 0) + 1;
+        }
       }
 
       for (c = 0; c < player.cards.length; c++) {
@@ -1186,10 +1694,10 @@
           }
         }
         for (cellIdx = 0; cellIdx < CELLS.length; cellIdx++) {
-          if (
-            player.cubes[cellIdx] === cardEntry.id &&
-            !matchesStack(player.board[cellIdx], targetReq)
-          ) {
+          var occ = def.whisper
+            ? (whisperArr[cellIdx] !== undefined ? whisperArr[cellIdx] : null)
+            : player.cubes[cellIdx];
+          if (occ === cardEntry.id && !matchesStack(player.board[cellIdx], targetReq)) {
             throw new Error('animal target stack changed');
           }
         }
@@ -1212,13 +1720,25 @@
       }
     }
 
-    var allIds = Object.keys(CARDS_SOURCE);
-    if (Object.keys(cardCounter).length !== allIds.length) {
+    var expectedIds = expectedActiveCardIds(pulse, crescendo);
+    if (Object.keys(cardCounter).length !== expectedIds.length) {
       throw new Error('card conservation failed');
     }
-    for (var ai = 0; ai < allIds.length; ai++) {
-      if (cardCounter[allIds[ai]] !== 1) {
+    for (var ai = 0; ai < expectedIds.length; ai++) {
+      if (cardCounter[expectedIds[ai]] !== 1) {
         throw new Error('card conservation failed');
+      }
+    }
+
+    if (crescendo) {
+      var expectedSancts = Object.keys(SANCTUARIES_SOURCE);
+      if (Object.keys(sanctuaryCounter).length !== expectedSancts.length) {
+        throw new Error('sanctuary conservation failed');
+      }
+      for (var sai = 0; sai < expectedSancts.length; sai++) {
+        if (sanctuaryCounter[expectedSancts[sai]] !== 1) {
+          throw new Error('sanctuary conservation failed');
+        }
       }
     }
 
@@ -1233,14 +1753,6 @@
     }
   }
 
-  function emptySpacesCount(player) {
-    var empty = 0;
-    for (var i = 0; i < player.board.length; i++) {
-      if (player.board[i].length === 0) empty++;
-    }
-    return empty;
-  }
-
   function isCardComplete(cardEntry) {
     return cardEntry.placed >= CARDS_SOURCE[cardEntry.id].points.length;
   }
@@ -1248,10 +1760,21 @@
   function currentCardScore(player, cardEntry, boardSide) {
     if (cardEntry.placed <= 0) return 0;
     var def = CARDS_SOURCE[cardEntry.id];
+    if (def.whisper) {
+      var sum = 0;
+      var wArr = player.whisper_cubes || [];
+      for (var w = 0; w < wArr.length; w++) {
+        if (wArr[w] === cardEntry.id) {
+          sum += player.cubes[w] !== null ? 5 : 2;
+        }
+      }
+      return sum;
+    }
     if (!def.spirit) {
       return def.points[cardEntry.placed - 1];
     }
     var board = player.board;
+    var sMap = sanctuaryCellMap(player);
     var features = {
       blue: [],
       gray: [],
@@ -1262,6 +1785,7 @@
       building: [],
     };
     for (var i = 0; i < CELLS.length; i++) {
+      if (isBlockedCell(i, boardSide) || sMap[i]) continue;
       var st = board[i];
       if (st.length > 0) {
         var top = st[st.length - 1];
@@ -1277,23 +1801,37 @@
     SCHEMA_VERSION: SCHEMA_VERSION,
     TOKEN_COUNTS: TOKEN_COUNTS,
     COLORS: COLORS,
+    BOARD_SIDES: BOARD_SIDES,
+    BOARD_SIDE_META: BOARD_SIDE_META,
     COLOR_META: COLOR_META,
     SPIRIT_RULES_ZH: SPIRIT_RULES_ZH,
     CARDS: CARDS_SOURCE,
+    SANCTUARIES: SANCTUARIES_SOURCE,
     CELLS: CELLS,
     CELL_INDEX: CELL_INDEX,
     NEIGHBORS: NEIGHBORS,
+    SIDE_C_BLOCKED_CELL: SIDE_C_BLOCKED_CELL,
+    SIDE_D_ORDINARY_CELLS: SIDE_D_ORDINARY_CELLS,
     SOLO_THRESHOLDS: SOLO_THRESHOLDS,
     RuleError: RuleError,
     createRng: createRng,
     cloneState: cloneState,
+    isBlockedCell: isBlockedCell,
+    isInitialOrdinaryCell: isInitialOrdinaryCell,
+    isCellIrrigated: isCellIrrigated,
+    isSanctuaryCell: isSanctuaryCell,
+    sanctuaryCellMap: sanctuaryCellMap,
+    sanctuarySingleScore: sanctuarySingleScore,
     canStack: canStack,
+    canStackForPlayer: canStackForPlayer,
     rotateAxial: rotateAxial,
+    mirrorAxial: mirrorAxial,
     patternPlacements: patternPlacements,
     clearPatternCache: clearPatternCache,
     matchesStack: matchesStack,
     matchingHabitatPlacements: matchingHabitatPlacements,
     animalTargets: animalTargets,
+    sanctuaryAnimalTargets: sanctuaryAnimalTargets,
     incompleteCount: incompleteCount,
     isCardComplete: isCardComplete,
     emptySpacesCount: emptySpacesCount,

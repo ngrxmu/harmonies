@@ -25,7 +25,13 @@
   var INDEX_COLOR = ['blue', 'gray', 'brown', 'green', 'yellow', 'red'];
 
   var HEIGHT_SCORE = [0, 1, 3, 7];
+  var HEIGHT_SCORE_D = [0, 1, 4, 9];
   var RIVER_SCORE = [0, 0, 2, 5, 8, 11, 15];
+  var SIDE_C_BLOCKED_MASK = 1 << E.SIDE_C_BLOCKED_CELL;
+  var SIDE_D_ORDINARY_MASK = 0;
+  for (var odi = 0; odi < E.SIDE_D_ORDINARY_CELLS.length; odi++) {
+    SIDE_D_ORDINARY_MASK |= 1 << E.SIDE_D_ORDINARY_CELLS[odi];
+  }
 
   var NB_MASK = new Int32Array(NUM_CELLS);
   var CELL_DEGREE = new Uint8Array(NUM_CELLS);
@@ -415,7 +421,7 @@
         }
       }
 
-      var rawPlacements = E.patternPlacements(id);
+      var rawPlacements = E.patternPlacements(id, null, { allowMirror: false });
       var pCount = rawPlacements.length;
       var flatTargets = new Uint8Array(pCount);
       var flatCells = new Uint8Array(pCount * patLen);
@@ -427,12 +433,25 @@
         }
       }
 
+      var rawPlacementsMir = E.patternPlacements(id, null, { allowMirror: true });
+      var pCountMir = rawPlacementsMir.length;
+      var flatTargetsMir = new Uint8Array(pCountMir);
+      var flatCellsMir = new Uint8Array(pCountMir * patLen);
+      for (var pm = 0; pm < pCountMir; pm++) {
+        flatTargetsMir[pm] = rawPlacementsMir[pm].target;
+        var csm = rawPlacementsMir[pm].cells;
+        for (var cm = 0; cm < patLen; cm++) {
+          flatCellsMir[pm * patLen + cm] = csm[cm];
+        }
+      }
+
       CARD_META[id] = {
         id: id,
         spirit: !!def.spirit,
+        whisper: !!def.whisper,
         points: def.points,
-        maxPoints: def.points[def.points.length - 1],
-        firstPoints: def.points[0],
+        maxPoints: def.whisper ? 10 : def.points[def.points.length - 1],
+        firstPoints: def.whisper ? 4 : def.points[0],
         patLen: patLen,
         reqCodes: reqCodes,
         targetPos: targetPos,
@@ -444,6 +463,9 @@
         pCount: pCount,
         flatTargets: flatTargets,
         flatCells: flatCells,
+        pCountMir: pCountMir,
+        flatTargetsMir: flatTargetsMir,
+        flatCellsMir: flatCellsMir,
       };
     }
   })();
@@ -451,13 +473,19 @@
   /* =========================================================================
      5. Fast Habitat Matching & Cost Queries on Encoded Boards
      ========================================================================= */
-  function bestCardHabitatFast(codes, cubeMask, cardId) {
+  function bestCardHabitatFast(codes, cubeMask, cardId, ctx) {
     var meta = CARD_META[cardId];
-    var pCount = meta.pCount;
+    var useMirror = ctx && ctx.allowMirror;
+    var blockMask = ctx && ctx.blockedMask ? ctx.blockedMask : 0;
+    var lockMask = ctx && ctx.lockedMask ? ctx.lockedMask : cubeMask;
+    var targetOccMask = meta.whisper
+      ? ((ctx && ctx.whisperMask) || 0) | ((ctx && ctx.sanctuaryCellMask) || 0) | blockMask
+      : cubeMask | ((ctx && ctx.sanctuaryCellMask) || 0) | blockMask;
+    var pCount = useMirror ? meta.pCountMir : meta.pCount;
     var patLen = meta.patLen;
     var reqCodes = meta.reqCodes;
-    var flatTargets = meta.flatTargets;
-    var flatCells = meta.flatCells;
+    var flatTargets = useMirror ? meta.flatTargetsMir : meta.flatTargets;
+    var flatCells = useMirror ? meta.flatCellsMir : meta.flatCells;
 
     var bestCost = 99;
     var secondCost = 99;
@@ -466,12 +494,16 @@
 
     for (var p = 0; p < pCount; p++) {
       var target = flatTargets[p];
-      if ((cubeMask & (1 << target)) !== 0) continue;
+      if ((targetOccMask & (1 << target)) !== 0) continue;
 
       var base = p * patLen;
       var totalCost = 0;
       for (var k = 0; k < patLen; k++) {
         var cell = flatCells[base + k];
+        if ((blockMask & (1 << cell)) !== 0) {
+          totalCost = 99;
+          break;
+        }
         var sc = codes[cell];
         var rq = reqCodes[k];
         var c = STACK_COST_TABLE[sc * 16 + rq];
@@ -479,7 +511,7 @@
           totalCost = 99;
           break;
         }
-        if (c > 0 && (cubeMask & (1 << cell)) !== 0) {
+        if (c > 0 && (lockMask & (1 << cell)) !== 0) {
           totalCost = 99;
           break;
         }
@@ -507,21 +539,31 @@
     };
   }
 
-  function findFirstReadyTargetFast(codes, cubeMask, cardId) {
+  function findFirstReadyTargetFast(codes, cubeMask, cardId, ctx) {
     var meta = CARD_META[cardId];
-    var pCount = meta.pCount;
+    var useMirror = ctx && ctx.allowMirror;
+    var blockMask = ctx && ctx.blockedMask ? ctx.blockedMask : 0;
+    var targetOccMask = meta.whisper
+      ? ((ctx && ctx.whisperMask) || 0) | ((ctx && ctx.sanctuaryCellMask) || 0) | blockMask
+      : cubeMask | ((ctx && ctx.sanctuaryCellMask) || 0) | blockMask;
+    var pCount = useMirror ? meta.pCountMir : meta.pCount;
     var patLen = meta.patLen;
     var reqCodes = meta.reqCodes;
-    var flatTargets = meta.flatTargets;
-    var flatCells = meta.flatCells;
+    var flatTargets = useMirror ? meta.flatTargetsMir : meta.flatTargets;
+    var flatCells = useMirror ? meta.flatCellsMir : meta.flatCells;
 
     for (var p = 0; p < pCount; p++) {
       var target = flatTargets[p];
-      if ((cubeMask & (1 << target)) !== 0) continue;
+      if ((targetOccMask & (1 << target)) !== 0) continue;
       var base = p * patLen;
       var ok = true;
       for (var k = 0; k < patLen; k++) {
-        var sc = codes[flatCells[base + k]];
+        var cell = flatCells[base + k];
+        if ((blockMask & (1 << cell)) !== 0) {
+          ok = false;
+          break;
+        }
+        var sc = codes[cell];
         if (STACK_COST_TABLE[sc * 16 + reqCodes[k]] !== 0) {
           ok = false;
           break;
@@ -636,11 +678,26 @@
     var redMask = 0;
     var buildingMask = 0;
     var emptyMask = 0;
+    var blockedMask = ctx.blockedMask || 0;
+    var nonBaseOccupiedMask = ctx.nonBaseOccupiedMask || 0;
+    var whisperMask = ctx.whisperMask || 0;
     var i, sc, top, h, bit, rem, comp, sz;
 
     for (i = 0; i < NUM_CELLS; i++) {
-      sc = codes[i];
       bit = 1 << i;
+      if ((blockedMask & bit) !== 0) continue;
+      if ((nonBaseOccupiedMask & bit) !== 0) {
+        // Sanctuary or non-base sanctuary prefix: still contribute top color for neighbor checks
+        var nbTop = ctx.nonBaseTopColors && ctx.nonBaseTopColors[i];
+        if (nbTop === 0) blueMask |= bit;
+        else if (nbTop === 1) grayMask |= bit;
+        else if (nbTop === 2) brownMask |= bit;
+        else if (nbTop === 3) greenMask |= bit;
+        else if (nbTop === 4) yellowMask |= bit;
+        else if (nbTop === 5) redMask |= bit;
+        continue;
+      }
+      sc = codes[i];
       if (sc === 0) {
         emptyMask |= bit;
       } else {
@@ -657,6 +714,12 @@
       }
     }
 
+    var ownGreenMask = greenMask & ~nonBaseOccupiedMask;
+    var ownGrayMask = grayMask & ~nonBaseOccupiedMask;
+    var ownYellowMask = yellowMask & ~nonBaseOccupiedMask;
+    var ownBlueMask = blueMask & ~nonBaseOccupiedMask;
+    var ownBuildingMask = buildingMask & ~nonBaseOccupiedMask;
+
     var emptyCount = popcount(emptyMask);
     var isFinalTurn = ctx.isFinalTurn || emptyCount <= 2;
     var futureFactor = isFinalTurn
@@ -667,19 +730,38 @@
       ? 0.72
       : 1.0;
 
+    // Side D irrigation mask: 6 initial ordinary cells + any cell adjacent to blue top token
+    var irrigatedMask = ALL_MASK;
+    if (boardSide === 'D') {
+      irrigatedMask = SIDE_D_ORDINARY_MASK;
+      rem = blueMask;
+      while (rem !== 0) {
+        bit = rem & -rem;
+        rem ^= bit;
+        irrigatedMask |= NB_MASK[31 - Math.clz32(bit)];
+      }
+    }
+
     // --- A. Exact Real Engine Score ---
     // 1. Trees
     var treesScore = 0;
-    rem = greenMask;
+    var dryTreesPotential = 0;
+    var treeTbl = boardSide === 'D' ? HEIGHT_SCORE_D : HEIGHT_SCORE;
+    rem = ownGreenMask;
     while (rem !== 0) {
       bit = rem & -rem;
       rem ^= bit;
-      treesScore += HEIGHT_SCORE[STACK_HEIGHT[codes[31 - Math.clz32(bit)]]];
+      i = 31 - Math.clz32(bit);
+      if (boardSide === 'D' && (irrigatedMask & bit) === 0) {
+        if ((NB_MASK[i] & emptyMask) !== 0) dryTreesPotential += treeTbl[STACK_HEIGHT[codes[i]]];
+      } else {
+        treesScore += treeTbl[STACK_HEIGHT[codes[i]]];
+      }
     }
 
-    // 2. Mountains (must be adjacent to another mountain)
+    // 2. Mountains (must be adjacent to another mountain top)
     var mountainsScore = 0;
-    rem = grayMask;
+    rem = ownGrayMask;
     while (rem !== 0) {
       bit = rem & -rem;
       rem ^= bit;
@@ -695,13 +777,19 @@
     var yellowSize2Count = 0;
     var yellowSize3Count = 0;
     var yellowOver3Excess = 0;
-    rem = yellowMask;
+    rem = ownYellowMask;
     while (rem !== 0) {
       comp = expandComponent(rem & -rem, rem);
       rem ^= comp;
       sz = popcount(comp);
       yellowGroupCount++;
-      if (sz >= 2) fieldsScore += 5;
+      if (sz >= 2) {
+        if (boardSide === 'D') {
+          if ((comp & irrigatedMask) !== 0) fieldsScore += 6;
+        } else {
+          fieldsScore += 5;
+        }
+      }
       if (sz === 2) yellowSize2Count++;
       else if (sz === 3) yellowSize3Count++;
       else if (sz > 3) {
@@ -710,10 +798,12 @@
       }
     }
 
-    // 4. Buildings (2-high red adjacent to >= 3 distinct top colors)
+    // 4. Buildings (A/B/D: >=3 distinct top colors -> 5; Side C: >=4 -> 8)
     var buildingsScore = 0;
     var nearBuildings = 0;
-    rem = buildingMask;
+    var bReq = boardSide === 'C' ? 4 : 3;
+    var bPts = boardSide === 'C' ? 8 : 5;
+    rem = ownBuildingMask;
     while (rem !== 0) {
       bit = rem & -rem;
       rem ^= bit;
@@ -727,18 +817,15 @@
       if (nb & yellowMask) colorBits |= 16;
       if (nb & redMask) colorBits |= 32;
       var distColors = popcount(colorBits);
-      if (distColors >= 3) buildingsScore += 5;
-      else if (distColors === 2 && (nb & emptyMask) !== 0) nearBuildings++;
+      if (distColors >= bReq) buildingsScore += bPts;
+      else if (distColors === bReq - 1 && (nb & emptyMask) !== 0) nearBuildings++;
     }
 
-    // 5. Water (Side A river vs Side B islands)
+    // 5. Water (Side B islands vs Sides A/C/D river)
     var waterScore = 0;
     var islandCount = 0;
-    var nonWaterMask = ALL_MASK ^ blueMask;
-    if (boardSide === 'A') {
-      var rLen = riverDiameter(blueMask);
-      waterScore = RIVER_SCORE[rLen < 6 ? rLen : 6] + 4 * (rLen > 6 ? rLen - 6 : 0);
-    } else {
+    var nonWaterMask = (ALL_MASK ^ blockedMask) & ~ownBlueMask;
+    if (boardSide === 'B') {
       // Compute exact island count AND per-cell island sizes in a single pass
       rem = nonWaterMask;
       while (rem !== 0) {
@@ -754,9 +841,12 @@
         }
       }
       waterScore = 5 * islandCount;
+    } else {
+      var rLen = riverDiameter(ownBlueMask);
+      waterScore = RIVER_SCORE[rLen < 6 ? rLen : 6] + 4 * (rLen > 6 ? rLen - 6 : 0);
     }
 
-    // 6. Animals & Spirits
+    // 6. Animals, Spirits, Whispers, Completed Sanctuaries
     var animalsScore = 0;
     var spiritsScore = 0;
     var spiritId = null;
@@ -773,20 +863,46 @@
           spiritsScore += spiritScoreFast(
             entry.id,
             codes,
-            blueMask,
-            grayMask,
-            greenMask,
-            yellowMask,
-            buildingMask
+            ownBlueMask,
+            ownGrayMask,
+            ownGreenMask,
+            ownYellowMask,
+            ownBuildingMask
           );
         }
-      } else {
+      } else if (!cMeta.whisper) {
         if (entry.placed > 0) {
           animalsScore += cMeta.points[entry.placed - 1];
         }
         if (entry.placed < cMeta.points.length) {
           incompleteAnimals++;
         }
+      }
+    }
+
+    var whispersScore = 0;
+    if (whisperMask !== 0) {
+      var sharedW = popcount(whisperMask & cubeMask);
+      var loneW = popcount(whisperMask & ~cubeMask);
+      whispersScore = sharedW * 5 + loneW * 2;
+    }
+
+    var sanctuariesScore = 0;
+    if (ctx.completedSanctuaries && ctx.completedSanctuaries.length > 0) {
+      for (i = 0; i < ctx.completedSanctuaries.length; i++) {
+        var cs = ctx.completedSanctuaries[i];
+        var sNb = NB_MASK[cs.cell];
+        var matchMask = 0;
+        for (var bc = 0; bc < 2; bc++) {
+          var colIdx = cs.bonusIndices[bc];
+          if (colIdx === 0) matchMask |= sNb & blueMask;
+          else if (colIdx === 1) matchMask |= sNb & grayMask;
+          else if (colIdx === 2) matchMask |= sNb & brownMask;
+          else if (colIdx === 3) matchMask |= sNb & greenMask;
+          else if (colIdx === 4) matchMask |= sNb & yellowMask;
+          else if (colIdx === 5) matchMask |= sNb & redMask;
+        }
+        sanctuariesScore += popcount(matchMask) * 3;
       }
     }
 
@@ -797,7 +913,9 @@
       buildingsScore +
       waterScore +
       animalsScore +
-      spiritsScore;
+      spiritsScore +
+      whispersScore +
+      sanctuariesScore;
 
     // Base score: 1 real point = 10.0 eval units
     var value = realTotal * 10.0 + (spiritId && !ctx.isFinalTurn ? animalsScore * 3 : 0);
@@ -811,14 +929,21 @@
     if (ctx.isFinalTurn) {
       for (var ci = 0; ci < cards.length; ci++) {
         var card = cards[ci];
+        if (CARD_META[card.id].whisper) continue;
         if (card.placed >= CARD_META[card.id].points.length) continue;
-        if (findFirstReadyTargetFast(codes, cubeMask, card.id) >= 0) {
+        if (findFirstReadyTargetFast(codes, cubeMask, card.id, ctx) >= 0) {
           var settled = cloneCardsShallow(cards);
           var done = settleGreedyFast(codes, cubeMask, settled, boardSide, ctx);
           return evaluateFast(codes, done, settled, boardSide, ctx);
         }
       }
       return value;
+    }
+
+    // Side D dry-tree irrigation potential bonus
+    if (boardSide === 'D' && futureFactor > 0) {
+      value += dryTreesPotential * 2.2 * futureFactor;
+      value += popcount(irrigatedMask & (emptyMask | ownGreenMask | ownYellowMask)) * 1.6 * futureFactor;
     }
 
     // --- B. Habitat Progress for Incomplete Animal Cards & Spirit Activation ---
@@ -831,15 +956,15 @@
         : spiritScoreFast(
             spiritId,
             codes,
-            blueMask,
-            grayMask,
-            greenMask,
-            yellowMask,
-            buildingMask
+            ownBlueMask,
+            ownGrayMask,
+            ownGreenMask,
+            ownYellowMask,
+            ownBuildingMask
           );
 
       if (!spiritPlaced) {
-        var spInfo = bestCardHabitatFast(codes, cubeMask, spiritId);
+        var spInfo = bestCardHabitatFast(codes, cubeMask, spiritId, ctx);
         spiritMinCost = spInfo.minCost;
         // Until activation, discount speculative points and charge for work
         // remaining. No progress credit is carried into final scoring.
@@ -858,8 +983,8 @@
       var cm = CARD_META[cEntry.id];
       if (cm.spirit || cEntry.placed >= cm.points.length) continue;
 
-      var hInfo = bestCardHabitatFast(codes, cubeMask, cEntry.id);
-      var gain = nextCardPointGain(cEntry);
+      var hInfo = bestCardHabitatFast(codes, cubeMask, cEntry.id, ctx);
+      var gain = cm.whisper ? 4.2 : nextCardPointGain(cEntry);
       var completesCard = cEntry.placed + 1 === cm.points.length;
 
       if (hInfo.minCost === 0) {
@@ -1066,20 +1191,20 @@
           }
         }
       }
-    } else if (boardSide === 'A') {
-      // Side A river shaping: keep river linear, avoid wasteful 3-neighbor blue clumps
-      if (blueMask !== 0 && futureFactor > 0) {
-        var blueGroupsA = countComponents(blueMask);
-        if (blueGroupsA >= 2 && spiritId !== 'h41') {
+    } else {
+      // Side A / C / D river shaping: keep river linear, avoid wasteful 3-neighbor blue clumps
+      if (ownBlueMask !== 0 && futureFactor > 0) {
+        var blueGroupsA = countComponents(ownBlueMask);
+        if (blueGroupsA >= 2 && spiritId !== 'h41' && boardSide !== 'D') {
           // Encourage merging river pieces rather than scattered disconnected water
           value -= (blueGroupsA - 1) * 4.5 * futureFactor;
         }
-        rem = blueMask;
+        rem = ownBlueMask;
         while (rem !== 0) {
           bit = rem & -rem;
           rem ^= bit;
           i = 31 - Math.clz32(bit);
-          var bAdj = popcount(NB_MASK[i] & blueMask);
+          var bAdj = popcount(NB_MASK[i] & ownBlueMask);
           if (bAdj >= 3) value -= 3.2;
         }
       }
@@ -1315,9 +1440,9 @@
       for (var i = 0; i < cards.length; i++) {
         var entry = cards[i];
         var meta = CARD_META[entry.id];
-        if (entry.placed >= meta.points.length) continue;
+        if (meta.whisper || entry.placed >= meta.points.length) continue;
 
-        var target = findFirstReadyTargetFast(codes, cubeMask, entry.id);
+        var target = findFirstReadyTargetFast(codes, cubeMask, entry.id, ctx);
         if (target === -1) continue;
 
         var w = meta.spirit ? 100 : nextCardPointGain(entry);
@@ -1413,8 +1538,9 @@
           if (counts[colIdx] === 0) continue;
           counts[colIdx] -= 1;
 
+          var searchBlockMask = (ctx.lockedMask || cubeMask) | (ctx.blockedMask || 0) | (ctx.nonBaseOccupiedMask || 0);
           for (var cell = 0; cell < NUM_CELLS; cell++) {
-            if ((cubeMask & (1 << cell)) !== 0) continue;
+            if ((searchBlockMask & (1 << cell)) !== 0) continue;
             var prevCode = codes[cell];
             var nextCode = STACK_PUSH[prevCode * 6 + colIdx];
             if (nextCode === -1) continue;
@@ -1493,14 +1619,14 @@
      ========================================================================= */
   function buildPublicContext(state, seat) {
     var me = state.players[seat];
-    var myEmpty = E.emptySpacesCount(me);
+    var myEmpty = E.emptySpacesCount(me, state.board_side);
     var minOppEmpty = 23;
     var maxOppScore = -1;
 
     for (var i = 0; i < state.players.length; i++) {
       if (i === seat) continue;
       var opp = state.players[i];
-      var oe = E.emptySpacesCount(opp);
+      var oe = E.emptySpacesCount(opp, state.board_side);
       if (oe < minOppEmpty) minOppEmpty = oe;
       if (opp.score > maxOppScore) maxOppScore = opp.score;
     }
@@ -1529,6 +1655,46 @@
       }
     }
 
+    var blockedMask = state.board_side === 'C' ? SIDE_C_BLOCKED_MASK : 0;
+    var whisperMask = 0;
+    var wArr = me.whisper_cubes || [];
+    for (var wi = 0; wi < NUM_CELLS; wi++) {
+      if (wArr[wi] !== null && wArr[wi] !== undefined) whisperMask |= 1 << wi;
+    }
+
+    var sanctuaryCellMask = 0;
+    var completedSanctuaries = [];
+    var sancts = me.sanctuaries || [];
+    for (var si = 0; si < sancts.length; si++) {
+      var sEntry = sancts[si];
+      if (sEntry.completed && sEntry.cell !== null) {
+        sanctuaryCellMask |= 1 << sEntry.cell;
+        var sDef = E.SANCTUARIES[sEntry.id];
+        if (sDef) {
+          completedSanctuaries.push({
+            id: sEntry.id,
+            cell: sEntry.cell,
+            bonusIndices: [COLOR_INDEX[sDef.bonusColors[0]], COLOR_INDEX[sDef.bonusColors[1]]],
+          });
+        }
+      }
+    }
+
+    var nonBaseOccupiedMask = sanctuaryCellMask;
+    var nonBaseTopColors = new Int8Array(NUM_CELLS);
+    for (var nbi = 0; nbi < NUM_CELLS; nbi++) {
+      nonBaseTopColors[nbi] = -1;
+      var st = me.board[nbi];
+      if (st.length > 0) {
+        if ((sanctuaryCellMask & (1 << nbi)) !== 0 || encodeStack(st) === 0) {
+          nonBaseOccupiedMask |= 1 << nbi;
+          nonBaseTopColors[nbi] = COLOR_INDEX[st[st.length - 1]];
+        }
+      }
+    }
+
+    var lockedMask = encodeCubesMask(me.cubes) | whisperMask | sanctuaryCellMask | blockedMask;
+
     return {
       isSolo: isSolo,
       isFinalTurn: isFinalTurn,
@@ -1537,6 +1703,14 @@
       scoreMargin: isSolo ? 0 : me.score - maxOppScore,
       mySpiritId: mySpiritId,
       mySpiritPlaced: mySpiritPlaced,
+      allowMirror: !!state.pulse,
+      blockedMask: blockedMask,
+      whisperMask: whisperMask,
+      sanctuaryCellMask: sanctuaryCellMask,
+      nonBaseOccupiedMask: nonBaseOccupiedMask,
+      nonBaseTopColors: nonBaseTopColors,
+      lockedMask: lockedMask,
+      completedSanctuaries: completedSanctuaries,
     };
   }
 
@@ -1633,8 +1807,9 @@
      ========================================================================= */
   function evaluateMarketCard(state, seat, cardId, codes, cubeMask, ctx) {
     var meta = CARD_META[cardId];
-    var hInfo = bestCardHabitatFast(codes, cubeMask, cardId);
+    var hInfo = bestCardHabitatFast(codes, cubeMask, cardId, ctx);
     var score = (meta.maxPoints / Math.max(1, meta.effort)) * 3.4 + meta.firstPoints * 1.45;
+    if (meta.whisper) score += 2.5;
 
     if (hInfo.minCost === 0) {
       score += 42 + meta.firstPoints * 3.2;
@@ -1723,7 +1898,9 @@
     }
 
     var placeAnimals = [];
+    var placeSanctuaryAnimals = [];
     var takeAnimals = [];
+    var takeSanctuaries = [];
     var takeGroups = [];
     var placeTokens = [];
     var endTurns = [];
@@ -1731,17 +1908,39 @@
     for (var i = 0; i < legal.length; i++) {
       var a = legal[i];
       if (a.type === 'place_animal') placeAnimals.push(a);
+      else if (a.type === 'place_animal_sanctuary') placeSanctuaryAnimals.push(a);
       else if (a.type === 'take_animal') takeAnimals.push(a);
+      else if (a.type === 'take_sanctuary') takeSanctuaries.push(a);
       else if (a.type === 'take_tokens') takeGroups.push(a);
       else if (a.type === 'place_token') placeTokens.push(a);
       else if (a.type === 'end_turn') endTurns.push(a);
+    }
+
+    // 1.5. Free Final-Cube Placement on Completed Sanctuary (always highest priority!)
+    if (placeSanctuaryAnimals.length > 0) {
+      var bestSA = placeSanctuaryAnimals[0];
+      var bestSGain = -1;
+      for (var sai = 0; sai < placeSanctuaryAnimals.length; sai++) {
+        var sAct = placeSanctuaryAnimals[sai];
+        for (var sck = 0; sck < player.cards.length; sck++) {
+          if (player.cards[sck].id === sAct.card_id) {
+            var sg = nextCardPointGain(player.cards[sck]);
+            if (sg > bestSGain) {
+              bestSGain = sg;
+              bestSA = sAct;
+            }
+            break;
+          }
+        }
+      }
+      return bestSA;
     }
 
     var codes = encodeBoard(player.board);
     var cubeMask = encodeCubesMask(player.cubes);
     var cards = player.cards;
 
-    // 2. Settle Animals (with mid-turn pending-token lookahead!)
+    // 2. Settle Animals & Whispers (with mid-turn pending-token lookahead!)
     if (placeAnimals.length > 0) {
       var bestAnimal = null;
       var bestAnimalRank = -1e9;
@@ -1765,7 +1964,17 @@
 
       for (var ai = 0; ai < placeAnimals.length; ai++) {
         var act = placeAnimals[ai];
-        var nextCubeMask = cubeMask | (1 << act.cell);
+        var isWhisperAct = CARD_META[act.card_id].whisper;
+        var actBit = 1 << act.cell;
+        var nextCubeMask = isWhisperAct ? cubeMask : (cubeMask | actBit);
+        var actCtx = isWhisperAct
+          ? Object.assign({}, ctx, {
+              whisperMask: ctx.whisperMask | actBit,
+              lockedMask: ctx.lockedMask | actBit,
+            })
+          : Object.assign({}, ctx, {
+              lockedMask: ctx.lockedMask | actBit,
+            });
         var nextCards = cloneCardsShallow(cards);
         var completes = false;
         for (var ci = 0; ci < nextCards.length; ci++) {
@@ -1786,17 +1995,19 @@
             state.pending_tokens,
             nextCards,
             state.board_side,
-            ctx,
+            actCtx,
             8
           );
           if (afterPending.score <= -1e8) continue; // Would strand pending tokens!
           rawVal = afterPending.score;
         } else {
-          rawVal = evaluateFast(codes, nextCubeMask, nextCards, state.board_side, ctx);
+          rawVal = evaluateFast(codes, nextCubeMask, nextCards, state.board_side, actCtx);
         }
 
         var rankVal = rawVal;
         if (!ctx.isFinalTurn && CARD_META[act.card_id].spirit) rankVal += 35;
+        if (isWhisperAct && (cubeMask & actBit) !== 0) rankVal += 25; // Coexistence 5 pts!
+        if (!isWhisperAct && (ctx.whisperMask & actBit) !== 0) rankVal += 25; // Coexistence 5 pts!
         if (completes && ctx.estTurnsLeft >= 1) rankVal += 8;
 
         if (rankVal > bestAnimalRank) {
@@ -1810,6 +2021,49 @@
       // If pending tokens exist, settle now unless waiting yields strictly higher post-turn value.
       if (bestAnimal && (!hasPending || bestAnimalRawVal >= waitBaseline - 0.5)) {
         return bestAnimal;
+      }
+    }
+
+    // 2.5. Opportunistic Sanctuary Draft (if Crescendo active, room in hand, and enough turns left)
+    if (takeSanctuaries.length > 0 && ctx.estTurnsLeft >= 4 && state.taken_group === null) {
+      var incompleteSancts = 0;
+      var mySancts = player.sanctuaries || [];
+      for (var ms = 0; ms < mySancts.length; ms++) {
+        if (!mySancts[ms].completed) incompleteSancts++;
+      }
+      if (incompleteSancts === 0 && E.incompleteCount(player) <= 2) {
+        var bestSAct = null;
+        var bestSScore = 8;
+        for (var ts = 0; ts < takeSanctuaries.length; ts++) {
+          var sId = takeSanctuaries[ts].sanctuary_id;
+          var sDef = E.SANCTUARIES[sId];
+          if (!sDef) continue;
+          var sScore = 0;
+          // Check best existing prefix match on board
+          for (var bc = 0; bc < NUM_CELLS; bc++) {
+            if ((ctx.lockedMask & (1 << bc)) !== 0) continue;
+            var st = player.board[bc];
+            if (st.length > 0 && st.length < 4) {
+              var okPre = true;
+              for (var sp = 0; sp < st.length; sp++) {
+                if (st[sp] !== sDef.stack[sp]) { okPre = false; break; }
+              }
+              if (okPre) sScore = Math.max(sScore, st.length * 8);
+            }
+          }
+          // Check bonus color match with hand cards & existing board
+          for (var hc = 0; hc < player.cards.length; hc++) {
+            var hDef = E.CARDS[player.cards[hc].id];
+            if (hDef && !hDef.spirit && !hDef.whisper && sDef.bonusColors.indexOf(hDef.theme) !== -1) {
+              sScore += 5;
+            }
+          }
+          if (sScore > bestSScore) {
+            bestSScore = sScore;
+            bestSAct = takeSanctuaries[ts];
+          }
+        }
+        if (bestSAct) return bestSAct;
       }
     }
 
@@ -1916,7 +2170,7 @@
           var bestDraftBoost = 0;
           for (var cmIdx = 0; cmIdx < candidateMarketIds.length; cmIdx++) {
             var mCardId = candidateMarketIds[cmIdx];
-            var afterH = bestCardHabitatFast(plan.finalCodes, cubeMask, mCardId);
+            var afterH = bestCardHabitatFast(plan.finalCodes, cubeMask, mCardId, ctx);
             if (afterH.minCost === 0) {
               var boost = CARD_META[mCardId].firstPoints * 7.5 + 8;
               if (boost > bestDraftBoost) bestDraftBoost = boost;
@@ -1936,8 +2190,60 @@
       return bestGroupAct;
     }
 
-    // 5. Place Pending Tokens (deduplicated wider beam search)
+    // 5. Place Pending Tokens (sanctuary completion check + deduplicated wider beam search)
     if (placeTokens.length > 0) {
+      // Check if any legal placement completes or reaches height 3 on an owned incomplete Sanctuary
+      var hasIncSanct = false;
+      var pSancts = player.sanctuaries || [];
+      for (var psi = 0; psi < pSancts.length; psi++) {
+        if (!pSancts[psi].completed) { hasIncSanct = true; break; }
+      }
+      if (hasIncSanct) {
+        var bestSanctMove = null;
+        var bestSanctVal = 0;
+        for (var spt = 0; spt < placeTokens.length; spt++) {
+          var spAct = placeTokens[spt];
+          var curSt = player.board[spAct.cell];
+          if (curSt.length < 1) continue;
+          // Check if placing this color advances an incomplete sanctuary to height 2, 3, or 4
+          var advancesSanct = false;
+          var completesSanct = false;
+          var isNonBaseStep = !E.canStack(curSt, spAct.color, null);
+          for (var psk = 0; psk < pSancts.length; psk++) {
+            if (pSancts[psk].completed) continue;
+            var sDefCheck = E.SANCTUARIES[pSancts[psk].id];
+            if (sDefCheck && sDefCheck.stack[curSt.length] === spAct.color) {
+              var preOk = true;
+              for (var z = 0; z < curSt.length; z++) {
+                if (curSt[z] !== sDefCheck.stack[z]) { preOk = false; break; }
+              }
+              if (preOk) {
+                advancesSanct = true;
+                if (curSt.length === 3) completesSanct = true;
+              }
+            }
+          }
+          if (advancesSanct && (completesSanct || curSt.length === 2 || isNonBaseStep)) {
+            var nextSt = E.applyAction(state, seat, spAct).state;
+            // Ensure remaining pending tokens still have legal moves
+            if (nextSt.pending_tokens.length === 0 || E.legalActions(nextSt, seat).some(function (x) { return x.type === 'place_token'; })) {
+              var sVal = completesSanct
+                ? (nextSt.players[seat].score - player.score) * 10 + 90
+                : curSt.length === 2
+                ? 55
+                : 32;
+              if (sVal > bestSanctVal) {
+                bestSanctVal = sVal;
+                bestSanctMove = spAct;
+              }
+            }
+          }
+        }
+        if (bestSanctMove && bestSanctVal >= 30) {
+          return bestSanctMove;
+        }
+      }
+
       var tokenPlan = searchPendingTokensFast(
         codes,
         cubeMask,
@@ -2005,11 +2311,20 @@
     }
     if (action.type === 'take_animal') {
       var ac = E.CARDS[action.card_id];
-      return '拿取了「' + (ac ? ac.name : action.card_id) + '」';
+      return (ac && ac.whisper ? '拿取了低语牌「' : '拿取了「') + (ac ? ac.name : action.card_id) + '」';
+    }
+    if (action.type === 'take_sanctuary') {
+      var sc = E.SANCTUARIES[action.sanctuary_id];
+      return '拿取了圣所「' + (sc ? sc.name : action.sanctuary_id) + '」';
     }
     if (action.type === 'place_animal') {
       var pc = E.CARDS[action.card_id];
-      return '安置了「' + (pc ? pc.name : action.card_id) + '」方块';
+      return (pc && pc.whisper ? '安置了低语「' : '安置了「') + (pc ? pc.name : action.card_id) + '」方块';
+    }
+    if (action.type === 'place_animal_sanctuary') {
+      var pac = E.CARDS[action.card_id];
+      var pas = E.SANCTUARIES[action.sanctuary_id];
+      return '将「' + (pac ? pac.name : action.card_id) + '」末枚方块安置于圣所「' + (pas ? pas.name : action.sanctuary_id) + '」';
     }
     if (action.type === 'end_turn') {
       return '结束了本回合';

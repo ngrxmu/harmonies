@@ -34,6 +34,8 @@
     createDraft: {
       side: 'A',
       spirits: false,
+      crescendo: false,
+      pulse: false,
       private: false,
     },
     pendingUrlRoom: null,
@@ -574,6 +576,8 @@
       type: 'CREATE',
       side: state.createDraft.side,
       spirits: !!state.createDraft.spirits,
+      crescendo: !!state.createDraft.crescendo,
+      pulse: !!state.createDraft.pulse,
       private: !!state.createDraft.private,
     });
   }
@@ -1022,6 +1026,24 @@
         );
       }
     }
+    if (dom.createCrescendoGroup) {
+      var crBtns = dom.createCrescendoGroup.querySelectorAll('.online-seg-btn');
+      for (var cj = 0; cj < crBtns.length; cj++) {
+        crBtns[cj].classList.toggle(
+          'selected',
+          (crBtns[cj].getAttribute('data-val') === 'true') === !!state.createDraft.crescendo
+        );
+      }
+    }
+    if (dom.createPulseGroup) {
+      var plBtns = dom.createPulseGroup.querySelectorAll('.online-seg-btn');
+      for (var pj = 0; pj < plBtns.length; pj++) {
+        plBtns[pj].classList.toggle(
+          'selected',
+          (plBtns[pj].getAttribute('data-val') === 'true') === !!state.createDraft.pulse
+        );
+      }
+    }
     if (dom.createPrivateGroup) {
       var prBtns = dom.createPrivateGroup.querySelectorAll('.online-seg-btn');
       for (var k = 0; k < prBtns.length; k++) {
@@ -1090,11 +1112,24 @@
         var tags = document.createElement('div');
         tags.className = 'online-room-tags';
         var countNum = typeof rm.count === 'number' ? rm.count : 1;
+        var sideLabel =
+          rm.side === 'B'
+            ? 'B面岛屿'
+            : rm.side === 'C'
+            ? 'C面环谷'
+            : rm.side === 'D'
+            ? 'D面绿洲'
+            : 'A面河流';
+        var expTags = [];
+        if (rm.spirits) expTags.push('✧自然之灵');
+        if (rm.crescendo) expTags.push('❖共鸣渐强');
+        if (rm.pulse) expTags.push('♪律动');
         tags.textContent =
           countNum +
           '/4 人 · ' +
-          (rm.side === 'B' ? 'B面岛屿' : 'A面河流') +
-          (rm.spirits ? ' · ✧自然之灵' : ' · 基础模式');
+          sideLabel +
+          ' · ' +
+          (expTags.length > 0 ? expTags.join(' + ') : '基础模式');
 
         meta.appendChild(main);
         meta.appendChild(tags);
@@ -1126,10 +1161,22 @@
 
     if (dom.roomCodeBig) dom.roomCodeBig.textContent = room.code || '----';
     if (dom.roomSpecs) {
+      var rSideLabel =
+        room.side === 'B'
+          ? 'B面 · 岛屿'
+          : room.side === 'C'
+          ? 'C面 · 环谷'
+          : room.side === 'D'
+          ? 'D面 · 绿洲'
+          : 'A面 · 河流';
+      var rExpTags = [];
+      if (room.spirits) rExpTags.push('✧ 自然之灵');
+      if (room.crescendo) rExpTags.push('❖ 共鸣渐强');
+      if (room.pulse) rExpTags.push('♪ 律动');
       dom.roomSpecs.textContent =
-        (room.side === 'B' ? 'B面 · 岛屿' : 'A面 · 河流') +
+        rSideLabel +
         ' · ' +
-        (room.spirits ? '✧ 自然之灵' : '基础模式') +
+        (rExpTags.length > 0 ? rExpTags.join(' · ') : '基础模式') +
         ' · ' +
         (room.private ? '私密房间' : '公开房间');
     }
@@ -1306,6 +1353,8 @@
     dom.btnJoinRoom = $('btn-online-join');
     dom.createSideGroup = $('online-create-side');
     dom.createSpiritsGroup = $('online-create-spirits');
+    dom.createCrescendoGroup = $('online-create-crescendo');
+    dom.createPulseGroup = $('online-create-pulse');
     dom.createPrivateGroup = $('online-create-private');
     dom.btnCreateRoom = $('btn-online-create');
     dom.btnRefreshRooms = $('btn-online-refresh');
@@ -1388,7 +1437,8 @@
         var btn = ev.target.closest('.online-seg-btn');
         if (!btn) return;
         if (callbacks.playClick) callbacks.playClick();
-        state.createDraft.side = btn.getAttribute('data-val') === 'B' ? 'B' : 'A';
+        var v = btn.getAttribute('data-val');
+        state.createDraft.side = ['A', 'B', 'C', 'D'].indexOf(v) !== -1 ? v : 'A';
         renderOnlineUI();
       });
     }
@@ -1398,6 +1448,24 @@
         if (!btn) return;
         if (callbacks.playClick) callbacks.playClick();
         state.createDraft.spirits = btn.getAttribute('data-val') === 'true';
+        renderOnlineUI();
+      });
+    }
+    if (dom.createCrescendoGroup) {
+      dom.createCrescendoGroup.addEventListener('click', function (ev) {
+        var btn = ev.target.closest('.online-seg-btn');
+        if (!btn) return;
+        if (callbacks.playClick) callbacks.playClick();
+        state.createDraft.crescendo = btn.getAttribute('data-val') === 'true';
+        renderOnlineUI();
+      });
+    }
+    if (dom.createPulseGroup) {
+      dom.createPulseGroup.addEventListener('click', function (ev) {
+        var btn = ev.target.closest('.online-seg-btn');
+        if (!btn) return;
+        if (callbacks.playClick) callbacks.playClick();
+        state.createDraft.pulse = btn.getAttribute('data-val') === 'true';
         renderOnlineUI();
       });
     }

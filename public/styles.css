@@ -896,6 +896,16 @@ body {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.turn-command-bar.is-my-turn {
+  border-color: rgba(140, 232, 168, 0.62);
+  box-shadow:
+    0 8px 22px rgba(0, 0, 0, 0.4),
+    0 0 0 1px rgba(110, 226, 149, 0.22),
+    0 0 18px rgba(84, 184, 118, 0.18),
+    inset 0 1px 0 rgba(255, 248, 220, 0.22);
 }
 
 .turn-guide-row {
@@ -1284,12 +1294,140 @@ body {
   height: 7px;
   border-radius: 50%;
   pointer-events: none;
+  box-shadow: 0 0 6px rgba(255, 240, 186, 0.72);
   animation: particleFly 0.68s cubic-bezier(0.18, 0.8, 0.35, 1) forwards;
+}
+
+.fx-particle.fx-spark {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  box-shadow: 0 0 10px rgba(255, 236, 150, 0.95);
+}
+
+.fx-ripple {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2.5px solid #f4dca0;
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(0.45);
+  animation: rippleExpand 0.64s cubic-bezier(0.16, 0.84, 0.34, 1) forwards;
+}
+
+.fx-ripple.fx-ripple-animal {
+  width: 44px;
+  height: 44px;
+  border-width: 3px;
+  box-shadow: 0 0 14px rgba(142, 242, 168, 0.55);
+}
+
+.fx-ripple.fx-ripple-delay {
+  animation-delay: 0.11s;
+}
+
+@keyframes rippleExpand {
+  0% { opacity: 0.95; transform: translate(-50%, -50%) scale(0.42); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(2.15); }
 }
 
 @keyframes particleFly {
   0% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
   100% { opacity: 0; transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(0.15); }
+}
+
+/* Tasteful Victory Shimmer Celebration */
+.modal-gameover {
+  overflow-x: hidden;
+}
+
+.victory-confetti-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 6;
+}
+
+.victory-confetti-piece {
+  position: absolute;
+  top: -10px;
+  width: 8px;
+  height: 12px;
+  border-radius: 3px;
+  opacity: 0;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  animation: victoryDrift 1.6s cubic-bezier(0.2, 0.72, 0.3, 1) forwards;
+}
+
+@keyframes victoryDrift {
+  0% { opacity: 0; transform: translate3d(0, 0, 0) rotate(0deg) scale(0.8); }
+  14% { opacity: 1; }
+  82% { opacity: 0.92; }
+  100% { opacity: 0; transform: translate3d(var(--drift, 0px), 290px, 0) rotate(var(--rot, 360deg)) scale(0.65); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fx-ripple,
+  .fx-particle,
+  .victory-confetti-piece {
+    animation: none !important;
+    display: none !important;
+  }
+}
+
+/* OpenPlayYard Clickable Player Stats Hints */
+.opy-stats-hint {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 4px;
+  font-size: 11px;
+  opacity: 0.82;
+  transition: transform 0.14s ease, opacity 0.14s ease;
+}
+
+.opy-ps-clickable:hover .opy-stats-hint {
+  opacity: 1;
+  transform: scale(1.16);
+}
+
+.opp-stats-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.2;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(125, 211, 252, 0.42);
+  color: #dff5ff;
+  flex-shrink: 0;
+}
+
+.opp-stats-pill:hover {
+  background: rgba(56, 189, 248, 0.3);
+  border-color: rgba(186, 230, 253, 0.78);
+  transform: translateY(-1px);
+}
+
+.settlement-player-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 8px;
+  border: 1px solid rgba(125, 211, 252, 0.28);
+  background: rgba(56, 189, 248, 0.1);
+  color: #fff6dc;
+}
+
+.settlement-player-link:hover {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(186, 230, 253, 0.62);
 }
 
 /* Live Score Breakdown Ribbon */

@@ -1482,6 +1482,273 @@ test('19. Restart respects offline expiry while keeping solo games paused and re
   }
 });
 
+test('20. Official Harmonies rules audit: bag, stacking, scoring, Side A/B, spirits, equal-turns end & tie-breaker', function () {
+  // 1. Token bag (120) & central supply spaces (5x3 in 2-4P, 3x3 in solo) & 23 hexes
+  assert.strictEqual(E.CELLS.length, 23);
+  var totalTokens = Object.values(E.TOKEN_COUNTS).reduce(function (a, b) { return a + b; }, 0);
+  assert.strictEqual(totalTokens, 120);
+  assert.deepStrictEqual(E.TOKEN_COUNTS, {
+    blue: 23, gray: 23, brown: 21, green: 19, yellow: 19, red: 15,
+  });
+
+  var solo = E.newGame(1, 101, { board_side: 'A' });
+  assert.strictEqual(solo.token_groups.length, 3);
+  assert.strictEqual(solo.market.length, 3);
+  assert.strictEqual(solo.bag.length, 111);
+
+  var mp = E.newGame(3, 102, { board_side: 'A', nature_spirits: true });
+  assert.strictEqual(mp.token_groups.length, 5);
+  assert.strictEqual(mp.market.length, 5);
+  assert.strictEqual(mp.bag.length, 105);
+  assert.strictEqual(mp.players[0].spirit_choices.length, 2);
+
+  // 2. Terrain stacking rules
+  assert.strictEqual(E.canStack([], 'blue', null), true);
+  assert.strictEqual(E.canStack(['blue'], 'blue', null), false);
+  assert.strictEqual(E.canStack(['yellow'], 'yellow', null), false);
+  assert.strictEqual(E.canStack(['brown'], 'brown', null), true);
+  assert.strictEqual(E.canStack(['brown', 'brown'], 'brown', null), false);
+  assert.strictEqual(E.canStack(['brown', 'brown'], 'green', null), true);
+  assert.strictEqual(E.canStack(['brown', 'brown', 'green'], 'green', null), false);
+  assert.strictEqual(E.canStack(['gray', 'gray'], 'gray', null), true);
+  assert.strictEqual(E.canStack(['gray', 'gray', 'gray'], 'gray', null), false);
+  assert.strictEqual(E.canStack(['gray'], 'red', null), true);
+  assert.strictEqual(E.canStack(['brown'], 'red', null), true);
+  assert.strictEqual(E.canStack(['red'], 'red', null), true);
+  assert.strictEqual(E.canStack(['green'], 'red', null), false);
+  assert.strictEqual(E.canStack(['gray', 'red'], 'red', null), false);
+  assert.strictEqual(E.canStack(['gray'], 'gray', 'h01'), false); // cube locks hex
+
+  // 3. Scoring: isolated vs adjacent mountains, trees, fields, buildings (3 distinct top colors incl. brown)
+  function emptyPlayer() {
+    return {
+      seat: 0,
+      board: E.CELLS.map(function () { return []; }),
+      cubes: E.CELLS.map(function () { return null; }),
+      whisper_cubes: E.CELLS.map(function () { return null; }),
+      cards: [],
+      sanctuaries: [],
+      spirit_choices: [],
+      turns: 0,
+      score: 0,
+    };
+  }
+  var p = emptyPlayer();
+  // Isolated 3-high mountain at cell 0 -> 0 pts
+  p.board[0] = ['gray', 'gray', 'gray'];
+  assert.strictEqual(E.scoreBreakdown(p, 'A').mountains, 0);
+  // Add adjacent 2-high mountain at neighbor 1 -> 7 + 3 = 10 pts
+  p.board[1] = ['gray', 'gray'];
+  assert.strictEqual(E.scoreBreakdown(p, 'A').mountains, 10);
+  // Trees: 1/2/3 high -> 1 + 3 + 7 = 11 pts; bare trunk -> 0 pts
+  p.board[2] = ['green'];
+  p.board[3] = ['brown', 'green'];
+  p.board[4] = ['brown', 'brown', 'green'];
+  p.board[5] = ['brown', 'brown'];
+  assert.strictEqual(E.scoreBreakdown(p, 'A').trees, 11);
+  // Fields: isolated yellow = 0; pair of adjacent yellows = 5
+  p.board[9] = ['yellow'];
+  assert.strictEqual(E.scoreBreakdown(p, 'A').fields, 0);
+  p.board[10] = ['yellow']; // check neighbors of 9
+  var nb9 = E.NEIGHBORS[9][0];
+  p.board[10] = [];
+  p.board[nb9] = ['yellow'];
+  assert.strictEqual(E.scoreBreakdown(p, 'A').fields, 5);
+  // Building at center cell 11 surrounded by 3 distinct top colors (brown, green, blue) -> 5 pts
+  var pBldg = emptyPlayer();
+  pBldg.board[11] = ['gray', 'red'];
+  var nbs11 = E.NEIGHBORS[11];
+  pBldg.board[nbs11[0]] = ['brown'];
+  pBldg.board[nbs11[1]] = ['green'];
+  assert.strictEqual(E.scoreBreakdown(pBldg, 'A').buildings, 0);
+  pBldg.board[nbs11[2]] = ['blue'];
+  assert.strictEqual(E.scoreBreakdown(pBldg, 'A').buildings, 5);
+
+  // 4. Side A river (closed 6-hex loop around center 11 -> max shortest path = 4 -> 8 pts)
+  var pLoop = emptyPlayer();
+  for (var li = 0; li < nbs11.length; li++) pLoop.board[nbs11[li]] = ['blue'];
+  assert.strictEqual(E.scoreBreakdown(pLoop, 'A').water, 8);
+  // Side B islands: ring of water around cell 11 splits board into 2 islands (center + outer ring) -> 10 pts
+  assert.strictEqual(E.scoreBreakdown(pLoop, 'B').water, 10);
+  // Side B empty board has 1 island -> 5 pts
+  assert.strictEqual(E.scoreBreakdown(emptyPlayer(), 'B').water, 5);
+
+  // 5. Tie-breaker: most animal cubes (excluding spirits), shared victory when still tied
+  var tieState = E.newGame(3, 555, { board_side: 'A', nature_spirits: true });
+  tieState.players[0].score = 40;
+  tieState.players[1].score = 40;
+  tieState.players[2].score = 40;
+  // Seat 0 has 1 spirit cube (does NOT count) + 1 animal cube = 1
+  tieState.players[0].cubes[0] = 'h33';
+  tieState.players[0].cubes[1] = 'h05';
+  // Seat 1 & Seat 2 each have 2 animal cubes -> tied for 1st (shared victory!), Seat 0 is rank 3
+  tieState.players[1].cubes[0] = 'h05';
+  tieState.players[1].cubes[1] = 'h05';
+  tieState.players[2].cubes[0] = 'h05';
+  tieState.players[2].cubes[1] = 'h05';
+  var rks = E.rankings(tieState);
+  assert.strictEqual(rks[0].rank, 1);
+  assert.strictEqual(rks[1].rank, 1);
+  assert.strictEqual(rks[2].rank, 3);
+  assert.strictEqual(rks[2].seat, 0);
+  assert.strictEqual(rks[2].animal_cubes, 1);
+});
+
+test('21. OpenPlayYard opyUsername privacy & pure-human-only match reporting (excludes bots & mid-game autoBot)', async function () {
+  var reports = [];
+  var collector = http.createServer(function (req, res) {
+    var chunks = [];
+    req.on('data', function (c) { chunks.push(c); });
+    req.on('end', function () {
+      try {
+        reports.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch (_e) {}
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{"ok":true}');
+    });
+  });
+  await new Promise(function (resolve) { collector.listen(0, '127.0.0.1', resolve); });
+  var port = collector.address().port;
+  var prevUrl = process.env.OPY_INTERNAL_URL;
+  var prevDisable = process.env.OPY_DISABLE_REPORT;
+  process.env.OPY_INTERNAL_URL = 'http://127.0.0.1:' + port + '/api/internal/match-result';
+  delete process.env.OPY_DISABLE_REPORT;
+
+  var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harmonies-opy-test-'));
+  var rm = createRoomManager({
+    stateDir: dir,
+    aiStepDelayMs: 1,
+    playingOfflineBotMs: 35,
+    idleCheckIntervalMs: 0,
+  });
+
+  function playToFinish(wsList) {
+    var safety = 0;
+    while (wsList[0].last().phase === 'playing' && safety < 400) {
+      safety++;
+      var snap = wsList[0].last();
+      var active = snap.state.active_seat;
+      var actorWs = wsList[active];
+      var actorSnap = actorWs.last();
+      var legal = E.legalActions(actorSnap.state, active);
+      var pick =
+        legal.find(function (a) { return a.type === 'end_turn'; }) ||
+        legal.find(function (a) { return a.type === 'place_token' && actorSnap.state.players[active].board[a.cell].length === 0; }) ||
+        legal.find(function (a) { return a.type === 'place_token'; }) ||
+        legal.find(function (a) { return a.type === 'take_tokens'; }) ||
+        legal[0];
+      sendMsg(rm, actorWs, { type: 'ACTION', rev: actorSnap.rev, action: pick });
+    }
+  }
+
+  try {
+    // Part A: Pure 2-human OpenPlayYard match -> exposes opyUsername, hides userId, reports match!
+    var ws1 = createFakeWs();
+    var ws2 = createFakeWs();
+    ws1.proxyAuth = { clientId: hexId(), nickname: '玩家甲', userId: '1001', username: 'alice_opy' };
+    ws2.proxyAuth = { clientId: hexId(), nickname: '玩家乙', userId: '1002', username: 'bob_opy' };
+    sendMsg(rm, ws1, { type: 'HELLO', clientId: hexId() });
+    sendMsg(rm, ws2, { type: 'HELLO', clientId: hexId() });
+    sendMsg(rm, ws1, { type: 'CREATE', side: 'A', spirits: false, private: true });
+    var codeA = ws1.last().code;
+    sendMsg(rm, ws2, { type: 'JOIN', code: codeA });
+
+    // Verify opyUsername exposed & private userId never leaked in ROOM payload
+    var roomA = ws1.last();
+    assert.strictEqual(roomA.seats[0].opyUsername, 'alice_opy');
+    assert.strictEqual(roomA.seats[1].opyUsername, 'bob_opy');
+    assert.ok(!JSON.stringify(roomA).includes('1001'));
+    assert.ok(!JSON.stringify(roomA).includes('1002'));
+
+    sendMsg(rm, ws1, { type: 'START' });
+    playToFinish([ws1, ws2]);
+    assert.strictEqual(ws1.last().phase, 'finished');
+    await sleep(60);
+
+    assert.strictEqual(reports.length, 1, 'Pure 2-human OPY match must report exactly once');
+    assert.strictEqual(reports[0].game_slug, 'harmonies');
+    assert.strictEqual(reports[0].has_ai, false);
+    assert.strictEqual(reports[0].players.length, 2);
+    assert.ok(reports[0].players.some(function (p) { return p.user_id === '1001'; }));
+    assert.ok(reports[0].players.some(function (p) { return p.user_id === '1002'; }));
+    assert.ok(reports[0].players.some(function (p) { return p.is_winner === true; }));
+
+    // Part B: 2-human match where player 2 goes offline into autoBot mid-game, then reconnects -> NOT reported!
+    sendMsg(rm, ws1, { type: 'REMATCH' });
+    sendMsg(rm, ws1, { type: 'START' });
+    // Seat 0 completes turn 1 -> active seat becomes 1
+    var s0 = ws1.last();
+    sendMsg(rm, ws1, { type: 'ACTION', rev: s0.rev, action: { type: 'take_tokens', group: 0 } });
+    for (var ti = 0; ti < 3; ti++) {
+      s0 = ws1.last();
+      sendMsg(rm, ws1, { type: 'ACTION', rev: s0.rev, action: { type: 'place_token', color: s0.state.pending_tokens[0], cell: ti } });
+    }
+    sendMsg(rm, ws1, { type: 'ACTION', rev: ws1.last().rev, action: { type: 'end_turn' } });
+    assert.strictEqual(ws1.last().state.active_seat, 1);
+
+    // Seat 1 disconnects -> becomes autoBot -> AI takes moves -> Seat 1 reconnects
+    rm.handleDisconnect(ws2);
+    await sleep(75);
+    assert.strictEqual(ws1.last().seats[1].autoBot, true);
+
+    // Verify roomStore persisted aiParticipated=true and did NOT leak userIds
+    var savedJson = JSON.parse(fs.readFileSync(path.join(dir, 'room-' + codeA + '.json'), 'utf8'));
+    assert.strictEqual(savedJson.aiParticipated, true);
+    assert.ok(!JSON.stringify(savedJson).includes('1001'));
+    assert.ok(!JSON.stringify(savedJson).includes('1002'));
+
+    var ws2Re = createFakeWs();
+    ws2Re.proxyAuth = ws2.proxyAuth;
+    sendMsg(rm, ws2Re, { type: 'HELLO', clientId: hexId() });
+    assert.strictEqual(ws2Re.last().seats[1].autoBot, false);
+    assert.strictEqual(ws2Re.last().seats[1].opyUsername, 'bob_opy');
+
+    playToFinish([ws1, ws2Re]);
+    assert.strictEqual(ws1.last().phase, 'finished');
+    await sleep(60);
+    assert.strictEqual(reports.length, 1, 'Match with mid-game autoBot must NOT be reported even after reconnect');
+
+    // Part C: Human + Bot match -> bot has empty opyUsername & match NOT reported
+    sendMsg(rm, ws2Re, { type: 'LEAVE' });
+    sendMsg(rm, ws1, { type: 'LEAVE' });
+    var ws3 = createFakeWs();
+    ws3.proxyAuth = { clientId: hexId(), nickname: '单挑侠', userId: '1003', username: 'charlie_opy' };
+    sendMsg(rm, ws3, { type: 'HELLO', clientId: hexId() });
+    sendMsg(rm, ws3, { type: 'CREATE', side: 'A', spirits: false, private: true });
+    sendMsg(rm, ws3, { type: 'ADD_BOT' });
+    assert.strictEqual(ws3.last().seats[0].opyUsername, 'charlie_opy');
+    assert.strictEqual(ws3.last().seats[1].opyUsername, '');
+    sendMsg(rm, ws3, { type: 'START' });
+    var botSafety = 0;
+    while (ws3.last().phase === 'playing' && botSafety < 250) {
+      botSafety++;
+      var snap3 = ws3.last();
+      if (snap3.state.active_seat !== 0) {
+        await sleep(5);
+        continue;
+      }
+      var legal3 = E.legalActions(snap3.state, 0);
+      var pick3 =
+        legal3.find(function (a) { return a.type === 'end_turn'; }) ||
+        legal3.find(function (a) { return a.type === 'place_token'; }) ||
+        legal3.find(function (a) { return a.type === 'take_tokens'; }) ||
+        legal3[0];
+      sendMsg(rm, ws3, { type: 'ACTION', rev: snap3.rev, action: pick3 });
+    }
+    assert.strictEqual(ws3.last().phase, 'finished');
+    await sleep(60);
+    assert.strictEqual(reports.length, 1, 'Match with AI bot must NOT be reported');
+  } finally {
+    if (prevUrl === undefined) delete process.env.OPY_INTERNAL_URL;
+    else process.env.OPY_INTERNAL_URL = prevUrl;
+    if (prevDisable === undefined) delete process.env.OPY_DISABLE_REPORT;
+    else process.env.OPY_DISABLE_REPORT = prevDisable;
+    rm.destroy();
+    fs.rmSync(dir, { recursive: true, force: true });
+    await new Promise(function (resolve) { collector.close(resolve); });
+  }
+});
+
 async function runAll() {
   console.log('=== Harmonies Multiplayer Server Tests ===');
   var passed = 0;

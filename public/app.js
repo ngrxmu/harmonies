@@ -538,16 +538,38 @@
     var pctX = (pt.x / BOARD_W) * 100;
     var pctY = (pt.y / BOARD_H) * 100;
 
+    // Expanding tactile ripple ring on placement
+    var rippleCol = isAnimal
+      ? '#8ef2a8'
+      : (DISC_STYLE[color] && DISC_STYLE[color].particle) || '#f4dca0';
+    var rippleCount = isAnimal ? 2 : 1;
+    for (var ri = 0; ri < rippleCount; ri++) {
+      var ring = document.createElement('span');
+      ring.className = 'fx-ripple' + (isAnimal ? ' fx-ripple-animal' : '') + (ri === 1 ? ' fx-ripple-delay' : '');
+      ring.style.left = pctX + '%';
+      ring.style.top = pctY + '%';
+      ring.style.borderColor = ri === 1 ? '#ffe48f' : rippleCol;
+      dom.boardFxLayer.appendChild(ring);
+      setTimeout(
+        (function (node) {
+          return function () {
+            if (node.parentNode) node.parentNode.removeChild(node);
+          };
+        })(ring),
+        820
+      );
+    }
+
     // Burst particles
     var particleCol = isAnimal
       ? '#ffe078'
       : (DISC_STYLE[color] && DISC_STYLE[color].particle) || '#f4dca0';
-    var count = isAnimal ? 14 : 9;
+    var count = isAnimal ? 16 : 9;
     for (var i = 0; i < count; i++) {
       var p = document.createElement('span');
-      p.className = 'fx-particle';
+      p.className = 'fx-particle' + (isAnimal && i % 3 === 0 ? ' fx-spark' : '');
       var angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
-      var dist = (isAnimal ? 34 : 24) + Math.random() * 24;
+      var dist = (isAnimal ? 36 : 24) + Math.random() * 26;
       p.style.left = pctX + '%';
       p.style.top = pctY + '%';
       p.style.background = i % 2 === 0 ? particleCol : '#fff3c4';
@@ -560,7 +582,7 @@
             if (node.parentNode) node.parentNode.removeChild(node);
           };
         })(p),
-        740
+        780
       );
     }
 
@@ -732,7 +754,7 @@
       pushLog(0, '拿取第 ' + (action.group + 1) + ' 组圆片', actionRound);
     } else if (action.type === 'place_token') {
       var newStack = app.state.players[0].board[action.cell];
-      SFX.playWoodTap(newStack.length);
+      SFX.playWoodTap(newStack.length, action.color);
       app.lastAnimated = { cell: action.cell, kind: 'token', stackLen: newStack.length };
       var popupTxt = '';
       if (delta > 0) {
@@ -944,7 +966,7 @@
     app.aiStatusBySeat[seat] = desc;
 
     if (action.type === 'place_token') {
-      SFX.playWoodTap(1);
+      SFX.playWoodTap(1, action.color);
     } else if (action.type === 'place_animal') {
       SFX.playAnimalSettle();
     } else if (action.type === 'end_turn') {
@@ -984,11 +1006,45 @@
     }
   }
 
+  function spawnVictoryCelebration() {
+    if (root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    var sheet = document.querySelector('#gameover-modal .modal-gameover');
+    if (!sheet) return;
+    var existing = sheet.querySelector('.victory-confetti-layer');
+    if (existing) existing.remove();
+    var layer = document.createElement('div');
+    layer.className = 'victory-confetti-layer';
+    layer.setAttribute('aria-hidden', 'true');
+    var palette = ['#ffe48f', '#8ef2a8', '#7fd6eb', '#f5b07c', '#fff6d6', '#c8a6ff'];
+    for (var i = 0; i < 28; i++) {
+      var piece = document.createElement('span');
+      piece.className = 'victory-confetti-piece';
+      piece.style.left = (6 + Math.random() * 88).toFixed(1) + '%';
+      piece.style.background = palette[i % palette.length];
+      piece.style.setProperty('--drift', ((Math.random() - 0.5) * 90).toFixed(1) + 'px');
+      piece.style.setProperty('--rot', ((Math.random() - 0.5) * 520).toFixed(0) + 'deg');
+      piece.style.animationDelay = (Math.random() * 0.45).toFixed(2) + 's';
+      piece.style.animationDuration = (1.35 + Math.random() * 0.7).toFixed(2) + 's';
+      layer.appendChild(piece);
+    }
+    sheet.appendChild(layer);
+    setTimeout(function () {
+      if (layer.parentNode) layer.parentNode.removeChild(layer);
+    }, 2600);
+  }
+
   function handleMatchFinished() {
     cancelAiLoop();
     SFX.playVictory();
     renderGameOverModal();
     openModal('gameover-modal');
+    if (app.state) {
+      var ranks = E.rankings(app.state);
+      var humanWon = app.state.player_count === 1 || ranks.some(function (r) { return r.rank === 1 && r.seat === 0; });
+      if (humanWon) {
+        spawnVictoryCelebration();
+      }
+    }
   }
 
   /* =========================================================================
@@ -1175,6 +1231,10 @@
       dom.finalPill.classList.remove('hidden');
       dom.finalPill.textContent =
         st.end_reason === 'bag_empty' ? '终局轮 · 袋空' : '终局轮 · 满盘';
+    } else if (st.status === 'active' && E.isLastTurn(st)) {
+      var lowBoard = E.emptySpacesCount(st.players[st.active_seat], st.board_side) <= 2;
+      dom.finalPill.classList.remove('hidden');
+      dom.finalPill.textContent = lowBoard ? '终局预警 · 满盘' : '终局预警 · 袋空';
     } else if (st.status === 'finished') {
       dom.finalPill.classList.remove('hidden');
       dom.finalPill.textContent = '已结算';
@@ -1687,6 +1747,7 @@
     readyButton.textContent = '可安置 ' + ready.length;
     readyButton.setAttribute('aria-label', '可安置 ' + ready.length + ' 张手牌，' +
       ready.map(function (card) { return E.CARDS[card.id].name; }).join('、'));
+    $('turn-command-bar').classList.toggle('is-my-turn', isHuman);
     $('turn-command-bar').classList.toggle('placing-animal', !!app.placingAnimalCardId);
     $('turn-command-bar').classList.toggle('has-pending', !!st.pending_tokens.length && isHuman);
     dom.btnEndTurn.classList.toggle(
@@ -2804,13 +2865,26 @@
       oppCard.className = 'opponent-card' + (isTurn ? ' is-active-turn' : '');
       var oppSeatInfo = app.onlineMode && app.onlineSeats ? app.onlineSeats[seat] : null;
       var oppTagHtml = '';
+      var oppStatsPillHtml = '';
       if (oppSeatInfo) {
         if (oppSeatInfo.bot) {
           oppTagHtml = '<span class="opp-online-tag">AI</span>';
-        } else if (oppSeatInfo.autoBot) {
-          oppTagHtml = '<span class="opp-online-tag autobot">托管</span>';
-        } else if (oppSeatInfo.online === false) {
-          oppTagHtml = '<span class="opp-online-tag offline">离线</span>';
+        } else {
+          if (oppSeatInfo.autoBot) {
+            oppTagHtml = '<span class="opp-online-tag autobot">托管</span>';
+          } else if (oppSeatInfo.online === false) {
+            oppTagHtml = '<span class="opp-online-tag offline">离线</span>';
+          }
+          if (oppSeatInfo.opyUsername) {
+            oppStatsPillHtml =
+              '<span class="opp-stats-pill opy-ps-clickable" data-opy-username="' +
+              escapeHtml(oppSeatInfo.opyUsername) +
+              '" data-opy-name="' +
+              escapeHtml(name) +
+              '" title="点击查看 ' +
+              escapeHtml(name) +
+              ' 的 OpenPlayYard 各游戏胜率">📊</span>';
+          }
         }
       }
       var safeName = escapeHtml(name);
@@ -2831,7 +2905,9 @@
         '</span><span class="opp-name">' +
         safeName +
         oppTagHtml +
-        '</span></div>' +
+        '</span>' +
+        oppStatsPillHtml +
+        '</div>' +
         '<span class="opp-score-pill">' +
         opp.score +
         ' 分</span>' +
@@ -2880,7 +2956,8 @@
       oppCard.appendChild(body);
 
       (function (targetSeat) {
-        oppCard.addEventListener('click', function () {
+        oppCard.addEventListener('click', function (ev) {
+          if (ev.target && ev.target.closest && ev.target.closest('[data-opy-username]')) return;
           SFX.playClick();
           openOpponentModal(targetSeat);
         });
@@ -3681,11 +3758,27 @@
       var head = document.createElement('div');
       head.className = 'opp-head';
       var oppFullName = seatDisplayName(seat);
+      var inspectSeatInfo = app.onlineMode && app.onlineSeats ? app.onlineSeats[seat] : null;
+      var inspectOpyAttr =
+        inspectSeatInfo && !inspectSeatInfo.bot && inspectSeatInfo.opyUsername
+          ? ' data-opy-username="' +
+            escapeHtml(inspectSeatInfo.opyUsername) +
+            '" data-opy-name="' +
+            escapeHtml(oppFullName) +
+            '" title="点击查看 ' +
+            escapeHtml(oppFullName) +
+            ' 的 OpenPlayYard 各游戏胜率"'
+          : '';
       head.innerHTML =
-        '<div class="opp-name-wrap"><span class="opp-avatar">' +
+        '<div class="opp-name-wrap' +
+        (inspectOpyAttr ? ' opy-ps-clickable' : '') +
+        '"' +
+        inspectOpyAttr +
+        '><span class="opp-avatar">' +
         escapeHtml(Array.from(oppFullName)[0] || '?') +
         '</span><span class="opp-name">' +
         escapeHtml(oppFullName) +
+        (inspectOpyAttr ? ' <span class="opy-stats-hint" aria-hidden="true">📊</span>' : '') +
         '</span></div>' +
         '<span class="opp-score-pill">总分 ' +
         bd.total +
@@ -3849,12 +3942,27 @@
       .map(function (r) {
         var bd = r.score_breakdown;
         var winCls = r.rank === 1 ? ' class="winner-row"' : '';
+        var pName = seatDisplayName(r.seat);
+        var seatMeta = app.onlineMode && app.onlineSeats ? app.onlineSeats[r.seat] : null;
+        var canInspectOpy = Boolean(seatMeta && !seatMeta.bot && seatMeta.opyUsername);
+        var playerCellHtml = canInspectOpy
+          ? '<span class="settlement-player-link opy-ps-clickable" data-opy-username="' +
+            escapeHtml(seatMeta.opyUsername) +
+            '" data-opy-name="' +
+            escapeHtml(pName) +
+            '" title="点击查看 ' +
+            escapeHtml(pName) +
+            ' 的 OpenPlayYard 各游戏胜率"><b>' +
+            escapeHtml(pName) +
+            (r.seat === 0 ? ' (你)' : '') +
+            '</b><span class="opy-stats-hint" aria-hidden="true">📊</span></span>'
+          : '<b>' + escapeHtml(pName) + (app.onlineMode && r.seat === 0 ? ' (你)' : '') + '</b>';
         return (
           '<tr' +
           winCls +
           '>' +
           '<td><b>#' + r.rank + '</b></td>' +
-          '<td><b>' + escapeHtml(seatDisplayName(r.seat)) + (app.onlineMode && r.seat === 0 ? ' (你)' : '') + '</b></td>' +
+          '<td>' + playerCellHtml + '</td>' +
           '<td>' + bd.trees + '</td>' +
           '<td>' + bd.mountains + '</td>' +
           '<td>' + bd.fields + '</td>' +
@@ -4359,6 +4467,7 @@
       var sInfo = (seats && seats[realSeat]) || {};
       rotSeats.push({
         name: sInfo.name || '玩家 ' + (realSeat + 1),
+        opyUsername: sInfo.bot ? '' : (sInfo.opyUsername || ''),
         bot: !!sInfo.bot,
         online: sInfo.online !== false,
         autoBot: !!sInfo.autoBot,
@@ -4449,7 +4558,7 @@
     } else if (act.type === 'place_token') {
       if (isMe) {
         var newStack = nextState.players[0].board[act.cell] || [];
-        SFX.playWoodTap(newStack.length);
+        SFX.playWoodTap(newStack.length, act.color);
         app.lastAnimated = { cell: act.cell, kind: 'token', stackLen: newStack.length };
         var popupTxt = '';
         if (prevState && prevState.players && prevState.players[0]) {
@@ -4461,7 +4570,7 @@
         }
         pendingFx = { cell: act.cell, text: popupTxt, color: act.color, isAnimal: false };
       } else {
-        SFX.playWoodTap(1);
+        SFX.playWoodTap(1, act.color);
       }
     } else if (act.type === 'take_animal') {
       if (isMe) {

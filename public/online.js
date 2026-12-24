@@ -1016,6 +1016,22 @@
           var showHostRematch = room.phase === 'finished' && room.me === room.host;
           dom.matchRematchBtn.classList.toggle('hidden', !showHostRematch);
         }
+        if (dom.matchMyStats) {
+          var mySeat = room.seats && room.seats[room.me];
+          var myOpyUser =
+            (mySeat && !mySeat.bot && mySeat.opyUsername) ||
+            (state.platformAuth && state.platformAuth.username) ||
+            '';
+          var myDispName = (mySeat && mySeat.name) || state.nickname || myOpyUser;
+          dom.matchMyStats.classList.toggle('hidden', !myOpyUser);
+          if (myOpyUser) {
+            dom.matchMyStats.setAttribute('data-opy-username', myOpyUser);
+            dom.matchMyStats.setAttribute('data-opy-name', myDispName);
+          } else {
+            dom.matchMyStats.removeAttribute('data-opy-username');
+            dom.matchMyStats.removeAttribute('data-opy-name');
+          }
+        }
       }
     }
 
@@ -1308,7 +1324,14 @@
         }
 
         var isMe = i === room.me;
-        row.className = 'online-seat-row' + (isMe ? ' is-me' : '');
+        var seatOpyUser = !s.bot && s.opyUsername ? String(s.opyUsername) : '';
+        var displayName = sanitizeText(s.name || '玩家 ' + (i + 1), 20);
+        row.className = 'online-seat-row' + (isMe ? ' is-me' : '') + (seatOpyUser ? ' opy-ps-clickable' : '');
+        if (seatOpyUser) {
+          row.setAttribute('data-opy-username', seatOpyUser);
+          row.setAttribute('data-opy-name', displayName);
+          row.title = '点击查看 ' + displayName + ' 的 OpenPlayYard 各游戏胜率';
+        }
 
         var left = document.createElement('div');
         left.className = 'online-seat-left';
@@ -1319,10 +1342,18 @@
 
         var nameSpan = document.createElement('span');
         nameSpan.className = 'online-seat-name';
-        nameSpan.textContent = sanitizeText(s.name || '玩家 ' + (i + 1), 20);
+        nameSpan.textContent = displayName;
 
         var badges = document.createElement('div');
         badges.className = 'online-seat-badges';
+
+        if (seatOpyUser) {
+          var statsHint = document.createElement('span');
+          statsHint.className = 'opy-stats-hint';
+          statsHint.setAttribute('aria-hidden', 'true');
+          statsHint.textContent = '📊';
+          badges.appendChild(statsHint);
+        }
 
         if (i === room.host) {
           var hb = document.createElement('span');
@@ -1362,6 +1393,7 @@
           var kickBtn = document.createElement('button');
           kickBtn.type = 'button';
           kickBtn.className = 'tactile-btn btn-danger-wood btn-xs online-btn-44';
+          kickBtn.setAttribute('data-opy-ignore', '1');
           kickBtn.textContent = '踢出';
           kickBtn.disabled = !isConnected();
           (function (realSeat) {
@@ -1429,6 +1461,7 @@
     dom.onlineMatchBar = $('online-match-bar');
     dom.matchRoomCode = $('online-match-room-code');
     dom.matchConnLabel = $('online-match-conn');
+    dom.matchMyStats = $('online-match-my-stats');
     dom.matchRematchBtn = $('btn-online-bar-rematch');
     dom.matchChatBtn = $('btn-online-bar-chat');
     dom.drawerUnreadBadge = $('online-drawer-unread-badge');

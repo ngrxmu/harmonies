@@ -31,6 +31,8 @@ function createRoomStore(dir) {
       host: room.host,
       private: room.private,
       soloVsBot: room.soloVsBot,
+      aiParticipated: Boolean(room.aiParticipated),
+      matchStartedAt: Number.isFinite(room.matchStartedAt) ? room.matchStartedAt : null,
       seats: room.seats.map(function (s) {
         return { clientId: s.clientId, name: s.name, bot: s.bot };
       }),
@@ -64,6 +66,8 @@ function createRoomStore(dir) {
             data.seats.length < 2 || !Number.isInteger(data.host) || !data.seats[data.host] ||
             data.seats[data.host].bot || typeof data.private !== 'boolean' ||
             typeof data.soloVsBot !== 'boolean' || !Number.isInteger(data.rev) || data.rev < 1 ||
+            (data.aiParticipated !== undefined && typeof data.aiParticipated !== 'boolean') ||
+            (data.matchStartedAt !== undefined && data.matchStartedAt !== null && !Number.isFinite(data.matchStartedAt)) ||
             !Number.isFinite(data.lastActivityAt) || !Number.isFinite(data.createdAt) ||
             (data.reclaimAt !== null && !Number.isFinite(data.reclaimAt)) ||
             !Array.isArray(data.log) || !Array.isArray(data.turnUndoStack)) {

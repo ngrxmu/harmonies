@@ -130,6 +130,25 @@ body.in-lobby-hub .online-match-bar {
   color: #ffb4ad;
 }
 
+.online-stats-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(125, 211, 252, 0.42);
+  color: #dff5ff;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.online-stats-chip:hover {
+  background: rgba(56, 189, 248, 0.28);
+  border-color: rgba(186, 230, 253, 0.78);
+}
+
 .online-match-actions {
   display: flex;
   align-items: center;
@@ -685,6 +704,11 @@ body.in-lobby-hub .online-match-bar {
 .online-seat-row.is-me {
   border-color: rgba(135, 245, 167, 0.52);
   background: rgba(24, 69, 53, 0.56);
+}
+
+.online-seat-row.opy-ps-clickable:hover {
+  border-color: rgba(125, 211, 252, 0.62);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
 }
 
 .online-seat-row.is-empty {

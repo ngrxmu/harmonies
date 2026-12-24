@@ -1,9 +1,45 @@
 'use strict';
 
 var crypto = require('crypto');
+var http = require('http');
+var https = require('https');
 var E = require('../public/engine.js');
 var AI = require('../public/ai.js');
 var { createRoomStore } = require('./roomStore.js');
+
+function reportOpenPlayYardMatch(payload) {
+  var endpoint = process.env.OPY_INTERNAL_URL || 'http://127.0.0.1:8080/api/internal/match-result';
+  if (!endpoint || process.env.OPY_DISABLE_REPORT === '1') return;
+  try {
+    var url = new URL(endpoint);
+    var transport = url.protocol === 'https:' ? https : http;
+    var body = JSON.stringify(payload);
+    var req = transport.request(
+      {
+        hostname: url.hostname,
+        port: url.port || (url.protocol === 'https:' ? 443 : 80),
+        path: url.pathname + url.search,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body),
+        },
+        timeout: 2500,
+      },
+      function (res) {
+        res.resume();
+      }
+    );
+    req.on('error', function () {});
+    req.on('timeout', function () {
+      req.destroy();
+    });
+    req.write(body);
+    req.end();
+  } catch (_err) {
+    // Non-blocking best-effort stats report
+  }
+}
 
 var DEFAULTS = {
   maxRooms: 100,
@@ -257,6 +293,7 @@ function createRoomManager(userOptions) {
       seats: room.seats.map(function (s) {
         return {
           name: s.name,
+          opyUsername: s.bot ? '' : (s.opyUsername || ''),
           bot: s.bot,
           online: s.online,
           autoBot: s.autoBot,
@@ -363,6 +400,7 @@ function createRoomManager(userOptions) {
       if (seat.bot || seat.online || seat.autoBot) return;
 
       seat.autoBot = true;
+      room.aiParticipated = true;
       room.lastActivityAt = Date.now();
       if (room.state && room.state.active_seat === seatIdx) {
         room.turnUndoStack = [];
@@ -469,6 +507,49 @@ function createRoomManager(userOptions) {
     }
   }
 
+  function finalizeMatchIfFinished(room) {
+    if (!room || !room.state || room.state.status !== 'finished') return;
+    room.phase = 'finished';
+    clearAiTimer(room);
+    if (room.statsRecorded) return;
+    room.statsRecorded = true;
+
+    var hasAi =
+      Boolean(room.aiParticipated) ||
+      room.seats.some(function (s) {
+        return s.bot || s.autoBot;
+      });
+    var humanSeats = room.seats.filter(function (s) {
+      return !s.bot && !s.autoBot;
+    });
+    if (hasAi || humanSeats.length < 2) return;
+
+    var ranks = E.rankings(room.state);
+    var opyPlayers = ranks.map(function (r) {
+      var seat = room.seats[r.seat];
+      return {
+        user_id: seat && seat.userId ? String(seat.userId) : '',
+        is_winner: r.rank === 1,
+        score: Number(r.score) || 0,
+        is_bot: Boolean(seat && (seat.bot || seat.autoBot)),
+      };
+    });
+
+    if (
+      opyPlayers.length >= 2 &&
+      opyPlayers.every(function (p) {
+        return !p.is_bot && /^\d+$/.test(String(p.user_id));
+      })
+    ) {
+      reportOpenPlayYardMatch({
+        match_id: 'harmonies:' + room.code + ':' + (room.matchStartedAt || Date.now()),
+        game_slug: 'harmonies',
+        has_ai: false,
+        players: opyPlayers,
+      });
+    }
+  }
+
   function runSingleAiStep(room) {
     if (destroyed || !rooms.has(room.code)) return;
     if (room.phase !== 'playing' || !room.state || room.state.status !== 'active') return;
@@ -478,6 +559,7 @@ function createRoomManager(userOptions) {
     var seatObj = room.seats[activeSeat];
     if (!seatObj || (!seatObj.bot && !seatObj.autoBot)) return;
 
+    room.aiParticipated = true;
     var prevRound = room.state.round;
     var res = AI.playStep(room.state, activeSeat);
     var canonical = res.action;
@@ -493,10 +575,7 @@ function createRoomManager(userOptions) {
       pushLog(room, activeSeat, desc, prevRound);
     }
 
-    if (room.state.status === 'finished') {
-      room.phase = 'finished';
-      clearAiTimer(room);
-    }
+    finalizeMatchIfFinished(room);
 
     publishGame(room);
 
@@ -512,10 +591,14 @@ function createRoomManager(userOptions) {
     var proxyAuth = ws && ws.proxyAuth && isValidClientId(ws.proxyAuth.clientId) ? ws.proxyAuth : null;
     var clientId;
     var nickname;
+    var authUserId = '';
+    var authUsername = '';
 
     if (proxyAuth) {
       clientId = proxyAuth.clientId;
       nickname = sanitizeNickname(proxyAuth.nickname || msg.nickname, opts.maxNicknameLen);
+      authUserId = typeof proxyAuth.userId === 'string' ? proxyAuth.userId.trim() : '';
+      authUsername = typeof proxyAuth.username === 'string' ? proxyAuth.username.trim().slice(0, 64) : '';
     } else {
       if (!isValidClientId(msg.clientId)) {
         sendError(ws, 'clientId 无效');
@@ -534,11 +617,15 @@ function createRoomManager(userOptions) {
       }
       client.ws = ws;
       client.nickname = nickname;
+      if (authUserId) client.userId = authUserId;
+      if (authUsername) client.username = authUsername;
       client.lastSeenAt = Date.now();
     } else {
       client = {
         clientId: clientId,
         nickname: nickname,
+        userId: authUserId,
+        username: authUsername,
         ws: ws,
         roomCode: null,
         lastSeenAt: Date.now(),
@@ -579,6 +666,8 @@ function createRoomManager(userOptions) {
       seat.online = true;
       seat.autoBot = false;
       seat.name = nickname;
+      if (client.userId) seat.userId = client.userId;
+      if (client.username) seat.opyUsername = client.username;
       room.lastActivityAt = Date.now();
 
       if (room.phase === 'playing' && room.state && room.state.active_seat === seatIdx) {
@@ -690,11 +779,16 @@ function createRoomManager(userOptions) {
       pulse: pulse,
       private: isPrivate,
       soloVsBot: false,
+      aiParticipated: false,
+      statsRecorded: false,
+      matchStartedAt: null,
       host: 0,
       seats: [
         {
           clientId: client.clientId,
           name: client.nickname,
+          userId: client.userId || '',
+          opyUsername: client.username || '',
           bot: false,
           online: true,
           autoBot: false,
@@ -750,6 +844,8 @@ function createRoomManager(userOptions) {
     room.seats.push({
       clientId: client.clientId,
       name: client.nickname,
+      userId: client.userId || '',
+      opyUsername: client.username || '',
       bot: false,
       online: true,
       autoBot: false,
@@ -784,6 +880,8 @@ function createRoomManager(userOptions) {
     room.seats.push({
       clientId: null,
       name: pickBotName(room.seats),
+      userId: '',
+      opyUsername: '',
       bot: true,
       online: false,
       autoBot: false,
@@ -846,6 +944,11 @@ function createRoomManager(userOptions) {
       if (!room.seats[h].bot) humanCount++;
     }
     room.soloVsBot = humanCount === 1;
+    room.aiParticipated = room.seats.some(function (s) {
+      return s.bot || s.autoBot;
+    });
+    room.statsRecorded = false;
+    room.matchStartedAt = Date.now();
 
     var seed = crypto.randomInt(1, 2147483647);
     room.state = E.newGame(room.seats.length, seed, {
@@ -974,10 +1077,7 @@ function createRoomManager(userOptions) {
       pushLog(room, ctx.seatIdx, desc, prevState.round);
     }
 
-    if (room.state.status === 'finished') {
-      room.phase = 'finished';
-      clearAiTimer(room);
-    }
+    finalizeMatchIfFinished(room);
 
     publishGame(room);
 
@@ -1038,10 +1138,15 @@ function createRoomManager(userOptions) {
     client.roomCode = null;
 
     var seat = room.seats[seatIdx];
+    if (room.phase === 'playing') {
+      room.aiParticipated = true;
+    }
     seat.bot = true;
     seat.autoBot = false;
     seat.online = false;
     seat.clientId = null;
+    seat.userId = '';
+    seat.opyUsername = '';
     room.lastActivityAt = Date.now();
 
     var left = { type: 'LEFT', message: '已退出对局，由 AI 接管座位' };
@@ -1102,6 +1207,9 @@ function createRoomManager(userOptions) {
 
     room.phase = 'waiting';
     room.soloVsBot = false;
+    room.aiParticipated = false;
+    room.statsRecorded = false;
+    room.matchStartedAt = null;
     room.state = null;
     room.rev += 1;
     room.turnUndoStack = [];
@@ -1280,11 +1388,22 @@ function createRoomManager(userOptions) {
         }
         ids.add(s.clientId);
       }
-      return { clientId: s.bot ? null : s.clientId, name: s.name, bot: s.bot, online: false, autoBot: false };
+      return {
+        clientId: s.bot ? null : s.clientId,
+        name: s.name,
+        userId: '',
+        opyUsername: '',
+        bot: s.bot,
+        online: false,
+        autoBot: false,
+      };
     });
     var room = Object.assign(saved, {
       phase: 'playing',
       seats: seats,
+      aiParticipated: Boolean(saved.aiParticipated) || seats.some(function (s) { return s.bot; }),
+      statsRecorded: false,
+      matchStartedAt: Number.isFinite(saved.matchStartedAt) ? saved.matchStartedAt : (saved.createdAt || now),
       side: saved.state.board_side,
       spirits: saved.state.nature_spirits,
       crescendo: saved.state.crescendo,
@@ -1298,7 +1417,13 @@ function createRoomManager(userOptions) {
     seats.forEach(function (s) {
       if (!s.bot) {
         clients.set(s.clientId, {
-          clientId: s.clientId, nickname: s.name, ws: null, roomCode: room.code, lastSeenAt: now,
+          clientId: s.clientId,
+          nickname: s.name,
+          userId: '',
+          username: '',
+          ws: null,
+          roomCode: room.code,
+          lastSeenAt: now,
         });
       }
     });

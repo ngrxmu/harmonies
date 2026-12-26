@@ -95,6 +95,7 @@
     pendingPlacement: null,
     onlineLogOrder: null,
     singlePlayerBackup: null,
+    viewSeat: 0,
   };
 
   var dom = {};
@@ -672,6 +673,36 @@
     }
   }
 
+  function getViewedSeat() {
+    if (!app.state || app.state.player_count <= 1) return 0;
+    if (
+      typeof app.viewSeat !== 'number' ||
+      app.viewSeat < 0 ||
+      app.viewSeat >= app.state.player_count
+    ) {
+      app.viewSeat = 0;
+    }
+    return app.viewSeat;
+  }
+
+  function isViewingSelf() {
+    return getViewedSeat() === 0;
+  }
+
+  function setViewSeat(seat) {
+    if (!app.state) return;
+    var next =
+      typeof seat === 'number' && seat >= 0 && seat < app.state.player_count ? seat : 0;
+    if (next === getViewedSeat()) return;
+    if (app.cancelDrag) app.cancelDrag();
+    app.viewSeat = next;
+    app.placingAnimalCardId = null;
+    app.hoveredCardId = null;
+    app.hoveredCell = null;
+    app.lastAnimated = null;
+    renderAll();
+  }
+
   function syncSelectedColor() {
     if (!app.state || app.state.active_seat !== 0) {
       app.selectedColor = null;
@@ -697,6 +728,9 @@
   function executeHumanAction(action, fxInfo) {
     if (!app.state || app.state.status !== 'active' || app.state.active_seat !== 0) {
       return false;
+    }
+    if (!isViewingSelf()) {
+      app.viewSeat = 0;
     }
     if (app.inTutorial) {
       var step = TUT.computeStep(app.state);
@@ -949,10 +983,11 @@
     }
 
     var seat = app.state.active_seat;
-    var actionRound = app.state.round;
+    var prevState = app.state;
+    var actionRound = prevState.round;
     var res;
     try {
-      res = AI.playStep(app.state, seat);
+      res = AI.playStep(prevState, seat);
     } catch (err) {
       console.error('[harmonies-ai] paused', err);
       app.aiStatusBySeat[seat] = 'AI 行动暂停';
@@ -965,10 +1000,105 @@
     app.state = res.state;
     app.aiStatusBySeat[seat] = desc;
 
-    if (action.type === 'place_token') {
-      SFX.playWoodTap(1, action.color);
+    var aiPendingFx = null;
+    var watchingThisAi = seat === getViewedSeat();
+    if (action.type === 'take_tokens') {
+      if (watchingThisAi) SFX.playGroupPickup();
+    } else if (action.type === 'take_animal' || action.type === 'take_sanctuary') {
+      if (watchingThisAi) SFX.playCardFlip();
+    } else if (action.type === 'place_token') {
+      var aiStack = app.state.players[seat].board[action.cell] || [];
+      SFX.playWoodTap(watchingThisAi ? aiStack.length : 1, action.color);
+      if (watchingThisAi) {
+        app.lastAnimated = { cell: action.cell, kind: 'token', stackLen: aiStack.length };
+        var prevBdAi = E.scoreBreakdown(prevState.players[seat], prevState.board_side);
+        var nextBdAi = E.scoreBreakdown(app.state.players[seat], app.state.board_side);
+        var aiDelta = nextBdAi.total - prevBdAi.total;
+        var aiColMeta = E.COLOR_META[action.color];
+        var aiSanctEvent = null;
+        if (res.events) {
+          for (var evi = 0; evi < res.events.length; evi++) {
+            if (res.events[evi].type === 'harmonies_sanctuary_completed') {
+              aiSanctEvent = res.events[evi];
+              break;
+            }
+          }
+        }
+        if (aiSanctEvent) {
+          var aiCsDef = E.SANCTUARIES[aiSanctEvent.sanctuary_id];
+          SFX.playCardComplete();
+          aiPendingFx = {
+            cell: action.cell,
+            text: '⛩ ' + (aiCsDef ? aiCsDef.name : '圣所') + '建成!' + (aiDelta > 0 ? ' +' + aiDelta : ''),
+            color: action.color,
+            isAnimal: true,
+          };
+        } else {
+          aiPendingFx = {
+            cell: action.cell,
+            text:
+              aiDelta > 0
+                ? '+' + aiDelta + ' 分'
+                : aiDelta < 0
+                ? aiDelta + ' 分'
+                : aiColMeta
+                ? aiColMeta.name
+                : '',
+            color: action.color,
+            isAnimal: false,
+          };
+        }
+      }
     } else if (action.type === 'place_animal') {
-      SFX.playAnimalSettle();
+      var aiCard = E.CARDS[action.card_id];
+      if (watchingThisAi && aiCard) {
+        var aiEntry = app.state.players[seat].cards.filter(function (c) {
+          return c.id === action.card_id;
+        })[0];
+        var aiCompleted = aiEntry && E.isCardComplete(aiEntry);
+        if (aiCard.spirit) {
+          SFX.playSpiritAwaken();
+        } else if (aiCompleted) {
+          SFX.playCardComplete();
+        } else {
+          SFX.playAnimalSettle();
+        }
+        app.lastAnimated = { cell: action.cell, kind: 'cube' };
+        var prevBdA = E.scoreBreakdown(prevState.players[seat], prevState.board_side);
+        var nextBdA = E.scoreBreakdown(app.state.players[seat], app.state.board_side);
+        var aDiff = nextBdA.total - prevBdA.total;
+        aiPendingFx = {
+          cell: action.cell,
+          text: aiCard.spirit
+            ? '✧ ' + aiCard.name + (aDiff > 0 ? ' +' + aDiff : ' 觉醒')
+            : aiCard.name + (aDiff > 0 ? ' +' + aDiff + '分' : '') + (aiCompleted ? ' ★完成!' : ''),
+          color: aiCard.theme,
+          isAnimal: true,
+        };
+      } else {
+        SFX.playAnimalSettle();
+      }
+    } else if (action.type === 'place_animal_sanctuary') {
+      var aiSaCard = E.CARDS[action.card_id];
+      var aiSaEntry = (app.state.players[seat].sanctuaries || []).filter(function (x) {
+        return x.id === action.sanctuary_id;
+      })[0];
+      if (watchingThisAi) {
+        SFX.playCardComplete();
+        if (aiSaCard && aiSaEntry && aiSaEntry.cell !== null) {
+          var prevBdS = E.scoreBreakdown(prevState.players[seat], prevState.board_side);
+          var nextBdS = E.scoreBreakdown(app.state.players[seat], app.state.board_side);
+          var sDiff = nextBdS.total - prevBdS.total;
+          aiPendingFx = {
+            cell: aiSaEntry.cell,
+            text: '⛩ ' + aiSaCard.name + (sDiff > 0 ? ' +' + sDiff + '分' : '') + ' ★',
+            color: aiSaCard.theme,
+            isAnimal: true,
+          };
+        }
+      } else {
+        SFX.playAnimalSettle();
+      }
     } else if (action.type === 'end_turn') {
       app.aiStatusBySeat[seat] = '等待下一轮';
     }
@@ -987,6 +1117,12 @@
     saveMatchToStorage();
     renderAll();
 
+    if (aiPendingFx) {
+      setTimeout(function () {
+        spawnBoardFx(aiPendingFx.cell, aiPendingFx.text, aiPendingFx.color, aiPendingFx.isAnimal);
+      }, 20);
+    }
+
     if (app.state.status === 'finished') {
       handleMatchFinished();
       return;
@@ -1000,6 +1136,9 @@
       }, delay);
     } else {
       app.aiStatusBySeat = {};
+      if (app.viewSeat !== 0) {
+        app.viewSeat = 0;
+      }
       syncSelectedColor();
       renderAll();
       maybeOpenSpiritModal();
@@ -1079,6 +1218,7 @@
     app.hoveredCardId = null;
     app.hoveredCell = null;
     app.lastAnimated = null;
+    app.viewSeat = 0;
     app.aiStatusBySeat = {};
 
     var modeLabel =
@@ -1127,6 +1267,7 @@
     app.placingAnimalCardId = null;
     app.selectedColor = null;
     app.lastAnimated = null;
+    app.viewSeat = 0;
     app.aiStatusBySeat = {};
 
     closeAllModals();
@@ -1140,6 +1281,7 @@
     app.inTutorial = false;
     app.placingAnimalCardId = null;
     app.lastAnimated = null;
+    app.viewSeat = 0;
     if (app.savedMatchBackup) {
       app.state = app.savedMatchBackup.state;
       app.turnUndoStack = app.savedMatchBackup.turnUndoStack;
@@ -1174,6 +1316,7 @@
     renderMarketCards();
     renderSanctuarySupply();
     renderTurnCommandBar();
+    renderBoardViewTabs();
     renderPlayerBoard();
     renderScoreRibbon();
     renderHandAndArchive();
@@ -1612,10 +1755,96 @@
     });
   }
 
+  function renderPlayerTabsInto(container, st) {
+    if (!container || !st) return;
+    var viewedSeat = getViewedSeat();
+    container.innerHTML = '';
+
+    for (var s = 0; s < st.player_count; s++) {
+      var p = st.players[s];
+      var isSel = s === viewedSeat;
+      var isTurn = st.status === 'active' && st.active_seat === s;
+      var seatInfo = app.onlineMode && app.onlineSeats ? app.onlineSeats[s] : null;
+
+      var tab = document.createElement('button');
+      tab.type = 'button';
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-selected', isSel ? 'true' : 'false');
+      tab.className =
+        'board-view-tab' +
+        (isSel ? ' is-active' : '') +
+        (isTurn ? ' is-turn' : '');
+
+      var label = s === 0 ? '我的棋盘' : seatDisplayName(s);
+      var statusBadge = '';
+      if (seatInfo && s !== 0) {
+        if (seatInfo.bot) statusBadge = 'AI';
+        else if (seatInfo.autoBot) statusBadge = '托管';
+        else if (seatInfo.online === false) statusBadge = '离线';
+      }
+
+      tab.innerHTML =
+        (isTurn ? '<span class="bvt-turn-dot" aria-hidden="true"></span>' : '') +
+        '<span class="bvt-name">' +
+        escapeHtml(label) +
+        '</span>' +
+        (statusBadge ? '<span class="bvt-tag">' + statusBadge + '</span>' : '') +
+        '<span class="bvt-score">' +
+        p.score +
+        '分</span>';
+
+      (function (targetSeat) {
+        tab.addEventListener('click', function () {
+          SFX.playClick();
+          setViewSeat(targetSeat);
+        });
+      })(s);
+
+      container.appendChild(tab);
+    }
+  }
+
+  function renderBoardViewTabs() {
+    var st = app.state;
+    if (!st || st.player_count <= 1) {
+      if (dom.boardViewTabs) dom.boardViewTabs.classList.add('hidden');
+      if (dom.spectateBanner) dom.spectateBanner.classList.add('hidden');
+      return;
+    }
+
+    var viewedSeat = getViewedSeat();
+    if (dom.boardViewTabs) {
+      dom.boardViewTabs.classList.remove('hidden');
+      renderPlayerTabsInto(dom.boardViewTabs, st);
+    }
+
+    if (dom.spectateBanner) {
+      if (viewedSeat === 0) {
+        dom.spectateBanner.classList.add('hidden');
+      } else {
+        dom.spectateBanner.classList.remove('hidden');
+        var oppName = seatDisplayName(viewedSeat);
+        var oppActive = st.status === 'active' && st.active_seat === viewedSeat;
+        if (dom.spectateBannerTitle) {
+          dom.spectateBannerTitle.textContent = '👁 正在观看「' + oppName + '」的棋盘';
+        }
+        if (dom.spectateBannerSub) {
+          dom.spectateBannerSub.textContent = oppActive
+            ? '对方正在行动中，每步落子与得分实时同步'
+            : st.status === 'active' && st.active_seat === 0
+            ? '现在已轮到你行动，点击右侧切回操作'
+            : '实时观战视角（只读）';
+        }
+      }
+    }
+  }
+
   function renderTurnCommandBar() {
     if (app.cancelDrag) app.cancelDrag();
     var st = app.state;
     var p0 = st.players[0];
+    var viewedSeat = getViewedSeat();
+    var viewingSelf = viewedSeat === 0;
     var isHuman = st.status === 'active' && st.active_seat === 0;
     var tutStep = app.inTutorial ? TUT.computeStep(st) : null;
 
@@ -1624,7 +1853,7 @@
       (st.status === 'finished' ? ' finished' : isHuman ? '' : ' ai-turn');
 
     if (st.status === 'finished') {
-      dom.turnGuideText.textContent = '对局已结束！你可以自由查看各方棋盘或重新打开结算明细。';
+      dom.turnGuideText.textContent = '对局已结束！你可以切换上方标签查看各方棋盘或重新打开结算明细。';
     } else if (!isHuman) {
       var aiName = seatDisplayName(st.active_seat);
       if (app.onlineMode) {
@@ -1641,6 +1870,9 @@
         dom.turnGuideText.textContent =
           '轮到「' + aiName + '」行动：' + (app.aiStatusBySeat[st.active_seat] || '思考中…');
       }
+    } else if (!viewingSelf) {
+      dom.turnGuideText.textContent =
+        '轮到你行动！当前正观看「' + seatDisplayName(viewedSeat) + '」的棋盘，点下方按钮可切回。';
     } else if (p0.spirit_choices.length > 0) {
       dom.turnGuideText.textContent = '开局阶段：请先从 2 张自然之灵中选择 1 张。';
     } else if (app.placingAnimalCardId) {
@@ -1656,7 +1888,17 @@
 
     // Pending tokens dock
     dom.pendingDock.innerHTML = '';
-    if (isHuman && st.pending_tokens.length > 0) {
+    if (isHuman && !viewingSelf) {
+      var returnTurnBtn = document.createElement('button');
+      returnTurnBtn.type = 'button';
+      returnTurnBtn.className = 'tactile-btn btn-gold btn-sm turn-return-board-btn';
+      returnTurnBtn.textContent = '返回我的棋盘操作';
+      returnTurnBtn.addEventListener('click', function () {
+        SFX.playClick();
+        setViewSeat(0);
+      });
+      dom.pendingDock.appendChild(returnTurnBtn);
+    } else if (isHuman && st.pending_tokens.length > 0) {
       // Group counts by color order in pending_tokens
       var seenOrder = [];
       var counts = {};
@@ -1699,6 +1941,36 @@
       emptySpan.textContent =
         st.taken_group === null ? '待放圆片：请先从上方选组' : '✓ 本回合 3 枚圆片已放完';
       dom.pendingDock.appendChild(emptySpan);
+    } else if (st.status === 'active') {
+      // Show currently acting opponent's remaining pending tokens live!
+      if (st.active_seat !== 0 && st.pending_tokens.length > 0) {
+        var oppLbl = document.createElement('span');
+        oppLbl.className = 'pending-empty-label';
+        oppLbl.textContent = '对方待放：';
+        dom.pendingDock.appendChild(oppLbl);
+
+        var oppOrder = [];
+        var oppCounts = {};
+        for (var oi = 0; oi < st.pending_tokens.length; oi++) {
+          var oc = st.pending_tokens[oi];
+          if (!oppCounts[oc]) {
+            oppCounts[oc] = 0;
+            oppOrder.push(oc);
+          }
+          oppCounts[oc]++;
+        }
+        for (var ok = 0; ok < oppOrder.length; ok++) {
+          var oCol = oppOrder[ok];
+          var oPill = document.createElement('span');
+          oPill.className = 'pending-token-readonly';
+          oPill.appendChild(makeMiniDiscSvg(oCol));
+          var oTxt = document.createElement('span');
+          oTxt.textContent =
+            E.COLOR_META[oCol].name + (oppCounts[oCol] > 1 ? ' ×' + oppCounts[oCol] : '');
+          oPill.appendChild(oTxt);
+          dom.pendingDock.appendChild(oPill);
+        }
+      }
     } else if (st.status === 'finished') {
       var resBtn = document.createElement('button');
       resBtn.type = 'button';
@@ -1712,7 +1984,7 @@
     }
 
     // Animal placement mode bar
-    if (app.placingAnimalCardId && isHuman) {
+    if (app.placingAnimalCardId && isHuman && viewingSelf) {
       var cardObj = E.CARDS[app.placingAnimalCardId];
       dom.animalModeBar.classList.remove('hidden');
       dom.animalModeText.textContent = '正在安置「' + cardObj.name + '」— 点击绿色高亮格';
@@ -1721,9 +1993,9 @@
     }
 
     // Undo & End Turn buttons
-    var canUndo = app.onlineMode
+    var canUndo = viewingSelf && (app.onlineMode
       ? isHuman && !!app.onlineCanUndo
-      : isHuman && app.turnUndoStack.length > 0;
+      : isHuman && app.turnUndoStack.length > 0);
     dom.btnUndo.disabled = !canUndo;
     dom.btnUndo.innerHTML =
       !app.onlineMode && canUndo
@@ -1731,6 +2003,7 @@
         : '<span>↶ 撤销</span>';
 
     var canEndTurn =
+      viewingSelf &&
       isHuman &&
       p0.spirit_choices.length === 0 &&
       st.taken_group !== null &&
@@ -1741,21 +2014,23 @@
     dom.btnEndTurn.textContent = lastTurn ? '结束我的最后一回合' : canEndTurn ? '结束回合 ✓' : '结束回合';
     dom.btnEndTurn.classList.toggle('last-turn', lastTurn);
     dom.btnEndTurn.title = lastTurn ? '结束后你将不再行动（Enter）' : '放完圆片后结束回合（Enter）';
-    var ready = isHuman && !p0.spirit_choices.length && !app.placingAnimalCardId ? readyCards() : [];
+    var ready = viewingSelf && isHuman && !p0.spirit_choices.length && !app.placingAnimalCardId ? readyCards() : [];
     var readyButton = $('btn-ready-animals');
     readyButton.classList.toggle('hidden', !ready.length);
     readyButton.textContent = '可安置 ' + ready.length;
     readyButton.setAttribute('aria-label', '可安置 ' + ready.length + ' 张手牌，' +
       ready.map(function (card) { return E.CARDS[card.id].name; }).join('、'));
     $('turn-command-bar').classList.toggle('is-my-turn', isHuman);
-    $('turn-command-bar').classList.toggle('placing-animal', !!app.placingAnimalCardId);
-    $('turn-command-bar').classList.toggle('has-pending', !!st.pending_tokens.length && isHuman);
+    $('turn-command-bar').classList.toggle('placing-animal', !!app.placingAnimalCardId && viewingSelf);
+    $('turn-command-bar').classList.toggle('has-pending', !!st.pending_tokens.length && isHuman && viewingSelf);
     dom.btnEndTurn.classList.toggle(
       'tutorial-spotlight',
       !!(tutStep && tutStep.spotlight === 'end-turn' && canEndTurn)
     );
 
-    if (app.placingAnimalCardId) {
+    if (!viewingSelf) {
+      dom.stackTipLine.textContent = '观战模式：点击对手手牌或棋盘格子可查看栖息地与叠层，点上方标签随时切换视角。';
+    } else if (app.placingAnimalCardId) {
       dom.stackTipLine.textContent = '放置方块后目标格锁定，周围的辅助格仍可改建。';
     } else if (isHuman && app.selectedColor) {
       dom.stackTipLine.textContent = E.COLOR_META[app.selectedColor].name + '叠放规则：' + stackTip(app.selectedColor, st.board_side);
@@ -2186,7 +2461,11 @@
   function computeBoardHighlightSets() {
     var st = app.state;
     var p0 = st.players[0];
-    var isHuman = st.status === 'active' && st.active_seat === 0 && p0.spirit_choices.length === 0;
+    var isHuman =
+      isViewingSelf() &&
+      st.status === 'active' &&
+      st.active_seat === 0 &&
+      p0.spirit_choices.length === 0;
     var legalTokenSet = {};
     var legalAnimalSet = {};
     var supportSet = {};
@@ -2226,15 +2505,20 @@
     hoverLayer.innerHTML = '';
 
     var st = app.state;
-    var p0 = st.players[0];
-    var isHuman = st.status === 'active' && st.active_seat === 0 && p0.spirit_choices.length === 0;
-    if (!isHuman) return;
+    var viewedSeat = getViewedSeat();
+    var vp = st.players[viewedSeat];
+    var isHuman =
+      viewedSeat === 0 &&
+      st.status === 'active' &&
+      st.active_seat === 0 &&
+      vp.spirit_choices.length === 0;
+    if (!isHuman && !app.hoveredCardId) return;
 
     var supportCells = {};
     var previewTargets = {};
 
-    if (app.placingAnimalCardId) {
-      var matches = E.matchingHabitatPlacements(p0, app.placingAnimalCardId, null, matchOptsForState(st));
+    if (isHuman && app.placingAnimalCardId) {
+      var matches = E.matchingHabitatPlacements(vp, app.placingAnimalCardId, null, matchOptsForState(st));
       var showOnlyMatch = matches.length === 1 && narrowTable();
       for (var i = 0; i < matches.length; i++) {
         if (matches[i].target === app.hoveredCell || showOnlyMatch) {
@@ -2244,7 +2528,7 @@
         }
       }
     } else if (!app.placingAnimalCardId && app.hoveredCardId && E.CARDS[app.hoveredCardId]) {
-      var hMatches = E.matchingHabitatPlacements(p0, app.hoveredCardId, null, matchOptsForState(st));
+      var hMatches = E.matchingHabitatPlacements(vp, app.hoveredCardId, null, matchOptsForState(st));
       for (var hi = 0; hi < hMatches.length; hi++) {
         previewTargets[hMatches[hi].target] = true;
         for (var hk = 0; hk < hMatches[hi].cells.length; hk++) {
@@ -2285,22 +2569,32 @@
 
   function renderPlayerBoard() {
     var st = app.state;
-    var p0 = st.players[0];
+    var viewedSeat = getViewedSeat();
+    var vp = st.players[viewedSeat];
     dom.parchmentFrame.setAttribute('data-side', st.board_side);
-    dom.boardSideBadge.textContent = sideMeta(st.board_side).name + '版图';
-    var emptyCnt = E.emptySpacesCount(p0, st.board_side);
+    dom.parchmentFrame.classList.toggle('is-spectating', viewedSeat !== 0);
+    var sideLabel = sideMeta(st.board_side).name + '版图';
+    dom.boardSideBadge.textContent =
+      viewedSeat === 0 ? sideLabel : seatDisplayName(viewedSeat) + ' · ' + sideLabel;
+    var emptyCnt = E.emptySpacesCount(vp, st.board_side);
     dom.boardEmptyBadge.textContent =
       '剩余空格 ' + emptyCnt + (emptyCnt <= 2 ? '（终局线！）' : '');
 
     var sets = computeBoardHighlightSets();
-    renderBoardIntoSvg(dom.playerBoardSvg, p0, st.board_side, {
+    renderBoardIntoSvg(dom.playerBoardSvg, vp, st.board_side, {
       interactive: true,
       legalTokenSet: sets.legalTokenSet,
       legalAnimalSet: sets.legalAnimalSet,
       supportSet: {},
-      tutorialHintSet: sets.tutorialHintSet,
+      tutorialHintSet: viewedSeat === 0 ? sets.tutorialHintSet : {},
       animInfo: app.lastAnimated,
     });
+    if (app.hoveredCell === null) {
+      dom.boardHoverCaption.textContent =
+        viewedSeat === 0
+          ? '点选六角格查看地形与叠层'
+          : '观战「' + seatDisplayName(viewedSeat) + '」：悬停或点击六角格查看叠层';
+    }
     updateBoardHoverPreview();
     // Consume one-shot bounce animation flag after render
     app.lastAnimated = null;
@@ -2308,8 +2602,35 @@
 
   function onBoardHexClicked(cellIdx) {
     var st = app.state;
-    if (!st || st.status !== 'active' || st.active_seat !== 0) return;
+    if (!st) return;
     if (E.isBlockedCell(cellIdx, st.board_side)) return;
+    var viewedSeat = getViewedSeat();
+    if (viewedSeat !== 0) {
+      var vp = st.players[viewedSeat];
+      if (vp) {
+        var vSanctMap = E.sanctuaryCellMap(vp);
+        if (vSanctMap[cellIdx]) {
+          SFX.playClick();
+          openSanctuaryDetailModal(vSanctMap[cellIdx].id, 'opponent', viewedSeat);
+          return;
+        }
+        if (vp.cubes[cellIdx]) {
+          SFX.playClick();
+          openCardDetailModal(vp.cubes[cellIdx], 'opponent', viewedSeat);
+          return;
+        }
+        if (vp.whisper_cubes && vp.whisper_cubes[cellIdx]) {
+          SFX.playClick();
+          openCardDetailModal(vp.whisper_cubes[cellIdx], 'opponent', viewedSeat);
+          return;
+        }
+      }
+      if (st.status === 'active' && st.active_seat === 0) {
+        showToast('当前正观看「' + seatDisplayName(viewedSeat) + '」的棋盘，请先返回我的棋盘操作');
+      }
+      return;
+    }
+    if (st.status !== 'active' || st.active_seat !== 0) return;
     var p0 = st.players[0];
     if (p0.spirit_choices.length > 0) {
       maybeOpenSpiritModal();
@@ -2382,12 +2703,13 @@
     var prevHover = app.hoveredCell;
     app.hoveredCell = cellIdx;
     var st = app.state;
-    var p0 = st.players[0];
+    var viewedSeat = getViewedSeat();
+    var vp = st.players[viewedSeat];
     var cell = E.CELLS[cellIdx];
-    var stack = p0.board[cellIdx];
-    var cube = p0.cubes[cellIdx];
-    var wCube = p0.whisper_cubes ? p0.whisper_cubes[cellIdx] : null;
-    var sMap = E.sanctuaryCellMap(p0);
+    var stack = vp.board[cellIdx];
+    var cube = vp.cubes[cellIdx];
+    var wCube = vp.whisper_cubes ? vp.whisper_cubes[cellIdx] : null;
+    var sMap = E.sanctuaryCellMap(vp);
 
     var stackText =
       stack.length === 0
@@ -2402,7 +2724,7 @@
           ' 层）';
     var soilTag =
       st.board_side === 'D'
-        ? E.isCellIrrigated(cellIdx, p0.board, 'D')
+        ? E.isCellIrrigated(cellIdx, vp.board, 'D')
           ? ' [沃土/已灌溉]'
           : ' [干旱·树田0分]'
         : '';
@@ -2416,7 +2738,7 @@
     dom.boardHoverCaption.textContent =
       '格 ' + (cellIdx + 1) + ' (' + cell.q + ',' + cell.r + ')' + soilTag + '：' + stackText + sanctTag + cubeText + wText;
 
-    if (app.placingAnimalCardId && prevHover !== cellIdx) {
+    if (viewedSeat === 0 && app.placingAnimalCardId && prevHover !== cellIdx) {
       updateBoardHoverPreview();
     }
   }
@@ -2424,8 +2746,12 @@
   function onBoardHexLeave(cellIdx) {
     if (app.hoveredCell === cellIdx) {
       app.hoveredCell = null;
-      dom.boardHoverCaption.textContent = '点选六角格查看地形与叠层';
-      if (app.placingAnimalCardId) {
+      var viewedSeat = getViewedSeat();
+      dom.boardHoverCaption.textContent =
+        viewedSeat === 0
+          ? '点选六角格查看地形与叠层'
+          : '观战「' + seatDisplayName(viewedSeat) + '」：悬停或点击六角格查看叠层';
+      if (viewedSeat === 0 && app.placingAnimalCardId) {
         updateBoardHoverPreview();
       }
     }
@@ -2433,7 +2759,7 @@
 
   function renderScoreRibbon() {
     var st = app.state;
-    var bd = E.scoreBreakdown(st.players[0], st.board_side);
+    var bd = E.scoreBreakdown(st.players[getViewedSeat()], st.board_side);
     var sm = sideMeta(st.board_side);
     var items = [
       {
@@ -2524,24 +2850,41 @@
 
   function renderHandAndArchive() {
     var st = app.state;
-    var p0 = st.players[0];
-    var isHuman = st.status === 'active' && st.active_seat === 0 && p0.spirit_choices.length === 0;
-    var tutStep = app.inTutorial ? TUT.computeStep(st) : null;
+    var viewedSeat = getViewedSeat();
+    var viewingSelf = viewedSeat === 0;
+    var vp = st.players[viewedSeat];
+    var isHuman =
+      viewingSelf &&
+      st.status === 'active' &&
+      st.active_seat === 0 &&
+      vp.spirit_choices.length === 0;
+    var tutStep = viewingSelf && app.inTutorial ? TUT.computeStep(st) : null;
     var mOpts = matchOptsForState(st);
+
+    if (dom.handPanelTitle) {
+      dom.handPanelTitle.textContent = viewingSelf
+        ? '我的手牌'
+        : '「' + seatDisplayName(viewedSeat) + '」的手牌';
+    }
+    if (dom.handHint) {
+      dom.handHint.textContent = viewingSelf
+        ? '点卡放大/安置'
+        : '实时观战（只读）· 点卡面看栖息地';
+    }
 
     var activeCards = [];
     var completedCards = [];
-    for (var i = 0; i < p0.cards.length; i++) {
-      if (E.isCardComplete(p0.cards[i])) {
-        completedCards.push(p0.cards[i]);
+    for (var i = 0; i < vp.cards.length; i++) {
+      if (E.isCardComplete(vp.cards[i])) {
+        completedCards.push(vp.cards[i]);
       } else {
-        activeCards.push(p0.cards[i]);
+        activeCards.push(vp.cards[i]);
       }
     }
 
     var activeSanctuaries = [];
     var completedSanctuaries = [];
-    var pSancts = p0.sanctuaries || [];
+    var pSancts = vp.sanctuaries || [];
     for (var si = 0; si < pSancts.length; si++) {
       if (pSancts[si].completed) {
         completedSanctuaries.push(pSancts[si]);
@@ -2558,11 +2901,11 @@
     for (var a = 0; a < activeCards.length; a++) {
       var entry = activeCards[a];
       var def = E.CARDS[entry.id];
-      var targets = isHuman ? E.animalTargets(p0, entry.id, null, mOpts) : [];
-      var sanctTargets = isHuman && st.crescendo ? E.sanctuaryAnimalTargets(p0, entry.id) : [];
+      var targets = isHuman ? E.animalTargets(vp, entry.id, null, mOpts) : [];
+      var sanctTargets = isHuman && st.crescendo ? E.sanctuaryAnimalTargets(vp, entry.id) : [];
       var canPlace = targets.length > 0;
       var canPlaceSanct = sanctTargets.length > 0;
-      var isSelected = app.placingAnimalCardId === entry.id;
+      var isSelected = viewingSelf && app.placingAnimalCardId === entry.id;
 
       var wrap = document.createElement('div');
       wrap.className = 'hand-card-wrap';
@@ -2620,10 +2963,10 @@
         btn.appendChild(prog);
       }
 
-      (function (cid) {
+      (function (cid, ownerSeat, isOwn) {
         btn.addEventListener('click', function () {
           SFX.playClick();
-          openCardDetailModal(cid, 'hand');
+          openCardDetailModal(cid, isOwn ? 'hand' : 'opponent', ownerSeat);
         });
         btn.addEventListener('mouseenter', function () {
           if (!app.placingAnimalCardId) {
@@ -2637,7 +2980,7 @@
             updateBoardHoverPreview();
           }
         });
-      })(entry.id);
+      })(entry.id, viewedSeat, viewingSelf);
 
       wrap.appendChild(btn);
 
@@ -2703,12 +3046,12 @@
       sPill.textContent = '⛩ 建造中';
       sBtn.appendChild(sPill);
 
-      (function (sanctuaryId) {
+      (function (sanctuaryId, ownerSeat, isOwn) {
         sBtn.addEventListener('click', function () {
           SFX.playClick();
-          openSanctuaryDetailModal(sanctuaryId, 'hand');
+          openSanctuaryDetailModal(sanctuaryId, isOwn ? 'hand' : 'opponent', ownerSeat);
         });
-      })(sEntry.id);
+      })(sEntry.id, viewedSeat, viewingSelf);
 
       sWrap.appendChild(sBtn);
       dom.handCardsGrid.appendChild(sWrap);
@@ -2718,7 +3061,9 @@
     for (var emptyIdx = totalActive; emptyIdx < 4; emptyIdx++) {
       var slot = document.createElement('div');
       slot.className = 'hand-empty-slot';
-      slot.innerHTML = '<span>空槽 ' + (emptyIdx + 1) + '</span><span>可从上方拿牌</span>';
+      slot.innerHTML = viewingSelf
+        ? '<span>空槽 ' + (emptyIdx + 1) + '</span><span>可从上方拿牌</span>'
+        : '<span>空槽 ' + (emptyIdx + 1) + '</span><span>暂无动物牌</span>';
       dom.handCardsGrid.appendChild(slot);
     }
 
@@ -2727,13 +3072,15 @@
     if (completedCards.length === 0 && completedSanctuaries.length === 0) {
       var emptyNote = document.createElement('span');
       emptyNote.className = 'archive-empty';
-      emptyNote.textContent = '尚未有完成归档的牌；整张放满或圣所建成后自动归档并释放手牌槽。';
+      emptyNote.textContent = viewingSelf
+        ? '尚未有完成归档的牌；整张放满或圣所建成后自动归档并释放手牌槽。'
+        : '该玩家尚无已完成归档的牌。';
       dom.archiveList.appendChild(emptyNote);
     } else {
       for (var c = 0; c < completedCards.length; c++) {
         var comp = completedCards[c];
         var cDef = E.CARDS[comp.id];
-        var earned = E.currentCardScore(p0, comp, st.board_side);
+        var earned = E.currentCardScore(vp, comp, st.board_side);
         var chip = document.createElement('button');
         chip.type = 'button';
         chip.className = 'archive-chip';
@@ -2745,19 +3092,19 @@
           ' · ' +
           earned +
           '分</span>';
-        (function (cid) {
+        (function (cid, ownerSeat, isOwn) {
           chip.addEventListener('click', function () {
             SFX.playClick();
-            openCardDetailModal(cid, 'archive');
+            openCardDetailModal(cid, isOwn ? 'archive' : 'opponent', ownerSeat);
           });
-        })(comp.id);
+        })(comp.id, viewedSeat, viewingSelf);
         dom.archiveList.appendChild(chip);
       }
       for (var cs = 0; cs < completedSanctuaries.length; cs++) {
         var csEntry = completedSanctuaries[cs];
         var csDef = E.SANCTUARIES[csEntry.id];
         if (!csDef) continue;
-        var csScore = E.sanctuarySingleScore(p0, csEntry);
+        var csScore = E.sanctuarySingleScore(vp, csEntry);
         var csChip = document.createElement('button');
         csChip.type = 'button';
         csChip.className = 'archive-chip archive-sanctuary';
@@ -2771,12 +3118,12 @@
           '分' +
           (csEntry.animals && csEntry.animals.length > 0 ? ' (收' + csEntry.animals.length + ')' : '') +
           '</span>';
-        (function (sid) {
+        (function (sid, ownerSeat, isOwn) {
           csChip.addEventListener('click', function () {
             SFX.playClick();
-            openSanctuaryDetailModal(sid, 'archive');
+            openSanctuaryDetailModal(sid, isOwn ? 'archive' : 'opponent', ownerSeat);
           });
-        })(csEntry.id);
+        })(csEntry.id, viewedSeat, viewingSelf);
         dom.archiveList.appendChild(csChip);
       }
     }
@@ -2839,15 +3186,18 @@
         '<div class="solo-rule-note"><span>每过一档 +1☀ · A面 +1☀</span><span>基础模式 +2☀ · 群组灵 +1☀</span></div>';
       dom.opponentsList.appendChild(card);
 
+      dom.mobileOppSummary.classList.remove('is-tabs');
       dom.mobileOppSummary.textContent =
         '单人太阳：☀ ' + detail.total + ' · 当前 ' + p0.score + ' 分（剩 ' + E.emptySpacesCount(p0, st.board_side) + ' 空）';
+      dom.btnMobileOppToggle.classList.remove('hidden');
       dom.btnMobileOppToggle.textContent = '太阳详情 ▾';
       return;
     }
 
     dom.opponentsPanelTitle.textContent = '对手与比分';
-    dom.opponentsPanelHint.textContent = '点击对手展开大棋盘';
+    dom.opponentsPanelHint.textContent = '点击对手切换主棋盘实时观战';
 
+    var viewedSeat = getViewedSeat();
     var summaryParts = [];
     for (var seat = 1; seat < st.player_count; seat++) {
       var opp = st.players[seat];
@@ -2856,13 +3206,17 @@
       var emptyLeft = E.emptySpacesCount(opp, st.board_side);
       var cubes = E.countAnimalCubes(opp);
       var isTurn = st.status === 'active' && st.active_seat === seat;
+      var isViewingThis = viewedSeat === seat;
 
       summaryParts.push(
         (isTurn ? '▶' : '') + name + ' ' + opp.score + '分'
       );
 
       var oppCard = document.createElement('div');
-      oppCard.className = 'opponent-card' + (isTurn ? ' is-active-turn' : '');
+      oppCard.className =
+        'opponent-card' +
+        (isTurn ? ' is-active-turn' : '') +
+        (isViewingThis ? ' is-viewing' : '');
       var oppSeatInfo = app.onlineMode && app.onlineSeats ? app.onlineSeats[seat] : null;
       var oppTagHtml = '';
       var oppStatsPillHtml = '';
@@ -2959,15 +3313,16 @@
         oppCard.addEventListener('click', function (ev) {
           if (ev.target && ev.target.closest && ev.target.closest('[data-opy-username]')) return;
           SFX.playClick();
-          openOpponentModal(targetSeat);
+          setViewSeat(getViewedSeat() === targetSeat ? 0 : targetSeat);
         });
       })(seat);
 
       dom.opponentsList.appendChild(oppCard);
     }
 
-    dom.mobileOppSummary.textContent = '对手：' + summaryParts.join(' · ');
-    dom.btnMobileOppToggle.textContent = '查看对手 ▾';
+    dom.mobileOppSummary.classList.add('is-tabs');
+    renderPlayerTabsInto(dom.mobileOppSummary, st);
+    dom.btnMobileOppToggle.classList.add('hidden');
   }
 
   function renderActivityLog() {
@@ -3205,17 +3560,22 @@
       .join('+');
   }
 
-  function openCardDetailModal(cardId, sourceZone) {
+  function openCardDetailModal(cardId, sourceZone, ownerSeat) {
     var def = E.CARDS[cardId];
     var st = app.state;
     var p0 = st.players[0];
+    var cardOwnerIdx =
+      typeof ownerSeat === 'number' && ownerSeat >= 0 && ownerSeat < st.player_count
+        ? ownerSeat
+        : 0;
+    var ownerPlayer = st.players[cardOwnerIdx] || p0;
     var mOpts = matchOptsForState(st);
     var isHumanTurn = st.status === 'active' && st.active_seat === 0 && p0.spirit_choices.length === 0;
 
     var handEntry = null;
-    for (var i = 0; i < p0.cards.length; i++) {
-      if (p0.cards[i].id === cardId) {
-        handEntry = p0.cards[i];
+    for (var i = 0; i < ownerPlayer.cards.length; i++) {
+      if (ownerPlayer.cards[i].id === cardId) {
+        handEntry = ownerPlayer.cards[i];
         break;
       }
     }
@@ -3349,7 +3709,16 @@
       closeModal('card-modal');
     });
 
-    if (sourceZone === 'market') {
+    if (sourceZone === 'opponent') {
+      if (handEntry && E.isCardComplete(handEntry)) {
+        var oppEarned = E.currentCardScore(ownerPlayer, handEntry, st.board_side);
+        dom.cardModalStatus.textContent =
+          '这是「' + seatDisplayName(cardOwnerIdx) + '」已完成归档的卡牌（当前贡献 ' + oppEarned + ' 分 · 只读观战）。';
+      } else {
+        dom.cardModalStatus.textContent =
+          '这是「' + seatDisplayName(cardOwnerIdx) + '」持有的动物牌（只读观战）。';
+      }
+    } else if (sourceZone === 'market') {
       var inMarket = st.market.indexOf(cardId) !== -1;
       var readyOnBoard = E.animalTargets(p0, cardId, null, mOpts).length;
       var step = app.inTutorial ? TUT.computeStep(st) : null;
@@ -3484,15 +3853,20 @@
     openModal('card-modal');
   }
 
-  function openSanctuaryDetailModal(sanctuaryId, sourceZone) {
+  function openSanctuaryDetailModal(sanctuaryId, sourceZone, ownerSeat) {
     var sDef = E.SANCTUARIES[sanctuaryId];
     if (!sDef) return;
     var st = app.state;
     var p0 = st.players[0];
+    var sanctOwnerIdx =
+      typeof ownerSeat === 'number' && ownerSeat >= 0 && ownerSeat < st.player_count
+        ? ownerSeat
+        : 0;
+    var ownerPlayer = st.players[sanctOwnerIdx] || p0;
     var isHumanTurn = st.status === 'active' && st.active_seat === 0 && p0.spirit_choices.length === 0;
 
     var ownedEntry = null;
-    var pSancts = p0.sanctuaries || [];
+    var pSancts = ownerPlayer.sanctuaries || [];
     for (var i = 0; i < pSancts.length; i++) {
       if (pSancts[i].id === sanctuaryId) {
         ownedEntry = pSancts[i];
@@ -3511,6 +3885,10 @@
       '<span class="detail-tag">' +
       (sourceZone === 'market'
         ? '公共圣所列'
+        : sourceZone === 'opponent'
+        ? ownedEntry && ownedEntry.completed
+          ? '对手已建成（格 ' + (ownedEntry.cell + 1) + '）'
+          : '对手建造中'
         : ownedEntry && ownedEntry.completed
         ? '已建成（格 ' + (ownedEntry.cell + 1) + '）'
         : '建造中（占手牌位）') +
@@ -3573,7 +3951,16 @@
       closeModal('card-modal');
     });
 
-    if (sourceZone === 'market') {
+    if (sourceZone === 'opponent') {
+      if (handEntry && E.isCardComplete(handEntry)) {
+        var oppEarned = E.currentCardScore(ownerPlayer, handEntry, st.board_side);
+        dom.cardModalStatus.textContent =
+          '这是「' + seatDisplayName(cardOwnerIdx) + '」已完成归档的卡牌（当前贡献 ' + oppEarned + ' 分 · 只读观战）。';
+      } else {
+        dom.cardModalStatus.textContent =
+          '这是「' + seatDisplayName(cardOwnerIdx) + '」持有的动物牌（只读观战）。';
+      }
+    } else if (sourceZone === 'market') {
       var inMarket = (st.sanctuary_market || []).indexOf(sanctuaryId) !== -1;
       if (isHumanTurn && inMarket && !st.took_sanctuary && E.incompleteCount(p0) < 4) {
         dom.cardModalStatus.textContent =
@@ -3597,6 +3984,28 @@
         dom.cardModalStatus.textContent = '未完成手牌（含圣所）已达 4 张上限，先完成 1 张后再拿取。';
       } else {
         dom.cardModalStatus.textContent = '该圣所当前不在公共圣所列中。';
+      }
+    } else if (sourceZone === 'opponent') {
+      if (ownedEntry && ownedEntry.completed) {
+        var oppCurPts = E.sanctuarySingleScore(ownerPlayer, ownedEntry);
+        var oppHostedNames = (ownedEntry.animals || [])
+          .map(function (aid) {
+            return E.CARDS[aid] ? E.CARDS[aid].name : aid;
+          })
+          .join('、');
+        dom.cardModalStatus.textContent =
+          '「' +
+          seatDisplayName(sanctOwnerIdx) +
+          '」已建成于格 ' +
+          (ownedEntry.cell + 1) +
+          '，当前邻接加分 ' +
+          oppCurPts +
+          ' 分' +
+          (oppHostedNames ? ' · 已收容末枚方块：' + oppHostedNames : ' · 尚未收容动物方块') +
+          '（只读观战）。';
+      } else {
+        dom.cardModalStatus.textContent =
+          '这是「' + seatDisplayName(sanctOwnerIdx) + '」正在建造中的圣所板块（只读观战）。';
       }
     } else if (ownedEntry && ownedEntry.completed) {
       var curPts = E.sanctuarySingleScore(p0, ownedEntry);
@@ -3828,11 +4237,11 @@
           '/' +
           cDef.points.length +
           '</span>';
-        (function (cid) {
+        (function (cid, ownerSeat) {
           cBtn.addEventListener('click', function () {
-            openCardDetailModal(cid, 'opponent');
+            openCardDetailModal(cid, 'opponent', ownerSeat);
           });
-        })(cEntry.id);
+        })(cEntry.id, seat);
         cardsGrid.appendChild(cBtn);
       }
       rightCol.appendChild(cardsGrid);
@@ -4123,8 +4532,25 @@
 
     dom.btnMobileOppToggle.addEventListener('click', function () {
       SFX.playClick();
-      openOpponentModal(null);
+      if (!app.state) return;
+      if (app.state.player_count === 1) {
+        openOpponentModal(null);
+        return;
+      }
+      if (getViewedSeat() !== 0) {
+        setViewSeat(0);
+      } else {
+        var targetSeat = app.state.active_seat > 0 ? app.state.active_seat : 1;
+        setViewSeat(targetSeat);
+      }
     });
+
+    if (dom.btnBackMyBoard) {
+      dom.btnBackMyBoard.addEventListener('click', function () {
+        SFX.playClick();
+        setViewSeat(0);
+      });
+    }
 
     dom.btnGameoverNew.addEventListener('click', function () {
       SFX.playClick();
@@ -4382,6 +4808,8 @@
     dom.mobileOppSummary = $('mobile-opp-summary');
     dom.btnMobileOppToggle = $('btn-mobile-opp-toggle');
 
+    dom.handPanelTitle = $('hand-panel-title');
+    dom.handHint = $('hand-hint');
     dom.handCountChip = $('hand-count-chip');
     dom.handCardsGrid = $('hand-cards-grid');
     dom.archiveCountChip = $('archive-count-chip');
@@ -4397,6 +4825,11 @@
     dom.btnEndTurn = $('btn-end-turn');
     dom.stackTipLine = $('stack-tip-line');
 
+    dom.boardViewTabs = $('board-view-tabs');
+    dom.spectateBanner = $('spectate-banner');
+    dom.spectateBannerTitle = $('spectate-banner-title');
+    dom.spectateBannerSub = $('spectate-banner-sub');
+    dom.btnBackMyBoard = $('btn-back-my-board');
     dom.parchmentFrame = $('parchment-frame');
     dom.boardSideBadge = $('board-side-badge');
     dom.boardEmptyBadge = $('board-empty-badge');
@@ -4516,6 +4949,7 @@
     app.onlineRoom = app.onlineSeats = app.onlineLastRev = app.onlineLogOrder = null;
     app.state = app.savedMatchBackup = app.singlePlayerBackup = null;
     app.placingAnimalCardId = app.selectedColor = app.lastAnimated = app.pendingPlacement = null;
+    app.viewSeat = 0;
     app.turnUndoStack = [];
     app.log = [];
     app.aiStatusBySeat = {};
@@ -4534,6 +4968,7 @@
     if (!saved || root.HarmoniesOnline.isInRoom()) return;
     closeAllModals();
     app.state = saved.state;
+    app.viewSeat = 0;
     app.turnUndoStack = saved.turnUndoStack || [];
     app.log = saved.log || [];
     app.selectedColor = saved.selectedColor;
@@ -4543,8 +4978,12 @@
     else maybeOpenSpiritModal();
   }
 
-  function triggerOnlineActionFx(act, isMe, prevState, nextState) {
+  function triggerOnlineActionFx(act, actSeat, prevState, nextState) {
     if (!act || !act.type) return null;
+    var isMe = actSeat === 0;
+    var isViewed = actSeat === getViewedSeat();
+    var targetPlayerNext = nextState && nextState.players ? nextState.players[actSeat] : null;
+    var targetPlayerPrev = prevState && prevState.players ? prevState.players[actSeat] : null;
     var pendingFx = null;
 
     if (act.type === 'choose_spirit') {
@@ -4554,21 +4993,46 @@
         showToast('已选定自然之灵「' + sp.name + '」');
       }
     } else if (act.type === 'take_tokens') {
-      if (isMe) SFX.playGroupPickup();
+      if (isViewed) SFX.playGroupPickup();
     } else if (act.type === 'place_token') {
-      if (isMe) {
-        var newStack = nextState.players[0].board[act.cell] || [];
+      if (isViewed && targetPlayerNext) {
+        var newStack = targetPlayerNext.board[act.cell] || [];
         SFX.playWoodTap(newStack.length, act.color);
         app.lastAnimated = { cell: act.cell, kind: 'token', stackLen: newStack.length };
         var popupTxt = '';
-        if (prevState && prevState.players && prevState.players[0]) {
-          var prevBd = E.scoreBreakdown(prevState.players[0], prevState.board_side);
-          var nextBd = E.scoreBreakdown(nextState.players[0], nextState.board_side);
-          var delta = nextBd.total - prevBd.total;
+        var delta = 0;
+        if (targetPlayerPrev) {
+          var prevBd = E.scoreBreakdown(targetPlayerPrev, prevState.board_side);
+          var nextBd = E.scoreBreakdown(targetPlayerNext, nextState.board_side);
+          delta = nextBd.total - prevBd.total;
           if (delta > 0) popupTxt = '+' + delta + ' 分';
           else if (delta < 0) popupTxt = delta + ' 分';
         }
-        pendingFx = { cell: act.cell, text: popupTxt, color: act.color, isAnimal: false };
+        var completedSanct = null;
+        if (targetPlayerNext.sanctuaries) {
+          var prevCompletedIds = {};
+          var prevSancts = (targetPlayerPrev && targetPlayerPrev.sanctuaries) || [];
+          for (var psi = 0; psi < prevSancts.length; psi++) {
+            if (prevSancts[psi].completed) prevCompletedIds[prevSancts[psi].id] = true;
+          }
+          for (var nsi = 0; nsi < targetPlayerNext.sanctuaries.length; nsi++) {
+            var ns = targetPlayerNext.sanctuaries[nsi];
+            if (ns.completed && !prevCompletedIds[ns.id] && ns.cell === act.cell) {
+              completedSanct = E.SANCTUARIES[ns.id];
+              break;
+            }
+          }
+        }
+        if (completedSanct) {
+          SFX.playCardComplete();
+          popupTxt = '⛩ ' + completedSanct.name + '建成!' + (delta > 0 ? ' +' + delta : '');
+          pendingFx = { cell: act.cell, text: popupTxt, color: act.color, isAnimal: true };
+        } else {
+          if (!popupTxt && !isMe && E.COLOR_META[act.color]) {
+            popupTxt = E.COLOR_META[act.color].name;
+          }
+          pendingFx = { cell: act.cell, text: popupTxt, color: act.color, isAnimal: false };
+        }
       } else {
         SFX.playWoodTap(1, act.color);
       }
@@ -4586,27 +5050,50 @@
             showToast('已拿取「' + cardDef.name + '」');
           }
         }
+      } else if (isViewed) {
+        SFX.playCardFlip();
       }
     } else if (act.type === 'take_sanctuary') {
       if (isMe) {
         var sDef = E.SANCTUARIES[act.sanctuary_id];
         SFX.playCardFlip();
         showToast('已拿取圣所「' + (sDef ? sDef.name : act.sanctuary_id) + '」');
+      } else if (isViewed) {
+        SFX.playCardFlip();
       }
     } else if (act.type === 'place_animal_sanctuary') {
-      if (isMe) {
-        var saC = E.CARDS[act.card_id];
-        var saS = E.SANCTUARIES[act.sanctuary_id];
+      var saC = E.CARDS[act.card_id];
+      var saS = E.SANCTUARIES[act.sanctuary_id];
+      if (isViewed && targetPlayerNext) {
         SFX.playCardComplete();
-        app.placingAnimalCardId = null;
-        showToast('「' + (saC ? saC.name : '') + '」末枚方块已入驻圣所「' + (saS ? saS.name : '') + '」！');
+        if (isMe) {
+          app.placingAnimalCardId = null;
+          showToast('「' + (saC ? saC.name : '') + '」末枚方块已入驻圣所「' + (saS ? saS.name : '') + '」！');
+        }
+        var saEntry = (targetPlayerNext.sanctuaries || []).filter(function (x) {
+          return x.id === act.sanctuary_id;
+        })[0];
+        if (saC && saEntry && saEntry.cell !== null) {
+          var sDelta = 0;
+          if (targetPlayerPrev) {
+            sDelta =
+              E.scoreBreakdown(targetPlayerNext, nextState.board_side).total -
+              E.scoreBreakdown(targetPlayerPrev, prevState.board_side).total;
+          }
+          pendingFx = {
+            cell: saEntry.cell,
+            text: '⛩ ' + saC.name + (sDelta > 0 ? ' +' + sDelta + '分' : '') + ' ★',
+            color: saC.theme,
+            isAnimal: true,
+          };
+        }
       } else {
         SFX.playAnimalSettle();
       }
     } else if (act.type === 'place_animal') {
       var pCard = E.CARDS[act.card_id];
-      if (isMe && pCard) {
-        var entry = nextState.players[0].cards.filter(function (c) {
+      if (isViewed && pCard && targetPlayerNext) {
+        var entry = targetPlayerNext.cards.filter(function (c) {
           return c.id === act.card_id;
         })[0];
         var completed = entry && E.isCardComplete(entry);
@@ -4617,19 +5104,19 @@
         } else {
           SFX.playAnimalSettle();
         }
-        app.placingAnimalCardId = null;
+        if (isMe) app.placingAnimalCardId = null;
         app.lastAnimated = { cell: act.cell, kind: 'cube' };
         var aDelta = 0;
-        if (prevState && prevState.players && prevState.players[0]) {
+        if (targetPlayerPrev) {
           aDelta =
-            E.scoreBreakdown(nextState.players[0], nextState.board_side).total -
-            E.scoreBreakdown(prevState.players[0], prevState.board_side).total;
+            E.scoreBreakdown(targetPlayerNext, nextState.board_side).total -
+            E.scoreBreakdown(targetPlayerPrev, prevState.board_side).total;
         }
         var animLabel = pCard.spirit
           ? '✧ ' + pCard.name + (aDelta > 0 ? ' +' + aDelta : ' 觉醒')
           : pCard.name + (aDelta > 0 ? ' +' + aDelta + '分' : '') + (completed ? ' ★完成!' : '');
         pendingFx = { cell: act.cell, text: animLabel, color: pCard.theme, isAnimal: true };
-        if (completed && !pCard.spirit) {
+        if (isMe && completed && !pCard.spirit) {
           showToast('「' + pCard.name + '」全部完成并归档，释放 1 个手牌槽！');
         }
       } else {
@@ -4717,7 +5204,11 @@
 
     var pendingFx = null;
     var isFreshJoin = prevRev === null || prevRoomCode !== room.code;
-    if (!isFreshJoin && room.rev !== prevRev) {
+    if (isFreshJoin) {
+      app.viewSeat = 0;
+      app.lastAnimated = null;
+      app.placingAnimalCardId = null;
+    } else if (room.rev !== prevRev) {
       if (room.undo || room.rev < prevRev) {
         dom.boardFxLayer.replaceChildren();
         if (nextState.active_seat === 0 && prevState) {
@@ -4731,12 +5222,27 @@
         var rawAct = room.lastAction.action
           ? Object.assign({ seat: room.lastAction.seat }, room.lastAction.action)
           : room.lastAction;
-        var actIsMe = rawAct.seat === room.me;
-        pendingFx = triggerOnlineActionFx(rawAct, actIsMe, prevState, nextState);
+        var nSeats = room.state.player_count;
+        var actSeat =
+          typeof rawAct.seat === 'number'
+            ? (rawAct.seat - room.me + nSeats) % nSeats
+            : -1;
+        pendingFx = triggerOnlineActionFx(rawAct, actSeat, prevState, nextState);
       }
-    } else if (isFreshJoin) {
-      app.lastAnimated = null;
-      app.placingAnimalCardId = null;
+    }
+
+    var mySeatAutoNow = Boolean(rotated.seats && rotated.seats[0] && rotated.seats[0].autoBot);
+    if (
+      !isFreshJoin &&
+      prevState &&
+      prevState.active_seat !== 0 &&
+      nextState.status === 'active' &&
+      nextState.active_seat === 0 &&
+      !mySeatAutoNow &&
+      app.viewSeat !== 0
+    ) {
+      app.viewSeat = 0;
+      showToast('已轮到你的回合，自动切回我的棋盘');
     }
 
     if (room.rev !== prevRev || isFreshJoin) app.pendingPlacement = null;

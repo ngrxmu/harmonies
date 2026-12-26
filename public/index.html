@@ -188,7 +188,7 @@
         <div class="section-head">
           <div class="section-title">
             <span class="gold-diamond" aria-hidden="true">◆</span>
-            <span>我的手牌</span>
+            <span id="hand-panel-title">我的手牌</span>
             <span class="count-chip" id="hand-count-chip">0 / 4</span>
           </div>
           <span class="section-hint" id="hand-hint">点卡放大/安置</span>
@@ -237,6 +237,16 @@
           </div>
 
           <div class="stack-tip-line" id="stack-tip-line">提示：点击任意卡面可放大查看栖息地并拿牌或安置动物。</div>
+        </div>
+
+        <!-- Player Perspective Switcher & Spectate Banner (2-4 Players) -->
+        <div class="board-view-tabs hidden" id="board-view-tabs" role="tablist" aria-label="切换玩家棋盘视角"></div>
+        <div class="spectate-banner hidden" id="spectate-banner" role="status" aria-live="polite">
+          <div class="spectate-banner-copy">
+            <strong id="spectate-banner-title">👁 正在观看对手棋盘</strong>
+            <span id="spectate-banner-sub">每步操作实时同步</span>
+          </div>
+          <button type="button" class="tactile-btn btn-gold btn-xs" id="btn-back-my-board">返回我的棋盘</button>
         </div>
 
         <!-- Warm Parchment Hex Board Frame -->
